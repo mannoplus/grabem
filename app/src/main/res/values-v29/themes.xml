@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Grabem" parent="Base.Theme.Grabem">
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+
+    <style name="Theme.Grabem.ShareOverlay" parent="Base.Theme.Grabem.ShareOverlay">
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+</resources>

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Base.Theme.Grabem" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
+    <style name="Theme.Grabem" parent="Base.Theme.Grabem" />
+
+    <style name="Theme.Grabem.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">#050505</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_claw</item>
+        <item name="postSplashScreenTheme">@style/Theme.Grabem</item>
+    </style>
+
+    <style name="Base.Theme.Grabem.ShareOverlay" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.75</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
+    <style name="Theme.Grabem.ShareOverlay" parent="Base.Theme.Grabem.ShareOverlay" />
+    <style name="Theme.GrabEm.TranslucentOverlay" parent="Base.Theme.Grabem.ShareOverlay" />
+</resources>

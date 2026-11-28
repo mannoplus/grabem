@@ -1,0 +1,27 @@
+# Path & query pattern tokens (CATEGORY:pattern)
+AD:/pagead/
+AD:/vast.xml
+AD:/vast/
+AD:/vpaid
+AD:/ima3.js
+AD:/adserver/
+AD:/doubleclick/
+AD:/prebid
+AD:/googlesyndication/
+AD:/ad_break
+AD:/preroll
+AD:/midroll
+AD:/postroll
+AD:ad_type=video
+AD:adformat=
+AD:ad_tag=
+AD:/ads/video/
+AD:/adunit/
+AD:/sponsored/ad
+TRACKER:/g/collect
+TRACKER:/collect?v=
+TRACKER:/pixel.gif
+TRACKER:/tr/?id=
+TRACKER:/beacon?
+TRACKER:/telemetry/
+TRACKER:utm_pixel
