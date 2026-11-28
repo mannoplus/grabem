@@ -140,11 +140,11 @@ class GrabEmDatabaseTest {
             ),
         )
 
-        val lineOnly = vaultDao.observeActiveEntries(Platform.LINE, null, "").first()
-        assertEquals(1, lineOnly.size)
-        assertEquals("v2", lineOnly.first().entryId)
+        val imagesOnly = vaultDao.observeActiveEntries(MediaType.IMAGE, "").first()
+        assertEquals(1, imagesOnly.size)
+        assertEquals("v2", imagesOnly.first().entryId)
 
-        val searchResults = vaultDao.observeActiveEntries(null, null, "Skate").first()
+        val searchResults = vaultDao.observeActiveEntries(null, "Skate").first()
         assertEquals(1, searchResults.size)
 
         vaultDao.setFavorite("v1", true)
@@ -153,7 +153,7 @@ class GrabEmDatabaseTest {
         assertTrue(vaultDao.getById("v2")!!.isMissingOnDisk)
 
         vaultDao.softDelete("v2")
-        val remaining = vaultDao.observeActiveEntries(null, null, "").first()
+        val remaining = vaultDao.observeActiveEntries(null, "").first()
         assertEquals(1, remaining.size)
         assertEquals("v1", remaining.first().entryId)
     }

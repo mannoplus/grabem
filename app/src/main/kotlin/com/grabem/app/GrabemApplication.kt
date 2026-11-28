@@ -3,10 +3,12 @@ package com.grabem.app
 import android.app.Application
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
+import com.grabem.app.share.DirectShareShortcutPublisher
 import com.grabem.core.common.IoDispatcher
 import com.grabem.core.data.db.dao.DownloadBatchDao
 import com.grabem.core.data.db.dao.DownloadItemDao
 import com.grabem.core.data.download.DownloadBatchAggregateCalculator
+import com.grabem.core.data.download.MediaDownloadNotificationHelper
 import com.grabem.core.domain.repository.OtaUpdateManager
 import com.grabem.core.domain.update.AppUpdateRepository
 import dagger.hilt.android.HiltAndroidApp
@@ -39,6 +41,9 @@ class GrabemApplication : Application(), Configuration.Provider {
     @Inject
     lateinit var appUpdateRepository: AppUpdateRepository
 
+    @Inject
+    lateinit var downloadNotificationHelper: MediaDownloadNotificationHelper
+
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
             .setWorkerFactory(workerFactory)
@@ -46,6 +51,8 @@ class GrabemApplication : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        downloadNotificationHelper.ensureChannelCreated()
+        DirectShareShortcutPublisher.publish(this)
         reconcileInterruptedWorkAsync()
         otaUpdateManager.schedulePeriodicUpdates()
         appUpdateRepository.schedulePeriodicChecks()

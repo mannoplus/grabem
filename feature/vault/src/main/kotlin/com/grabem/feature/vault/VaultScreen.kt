@@ -19,11 +19,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -68,30 +66,26 @@ import com.grabem.core.designsystem.theme.GrabemShapes
 import com.grabem.core.designsystem.theme.GrabemSpacing
 import com.grabem.core.designsystem.theme.GrabemTheme
 import com.grabem.core.domain.model.MediaType
-import com.grabem.core.domain.model.Platform
 import com.grabem.core.domain.model.VaultEntry
-
-private val vaultPlatformFilters: List<Platform?> = listOf(
-    null,
-    Platform.INSTAGRAM,
-    Platform.THREADS,
-    Platform.X,
-    Platform.TIKTOK,
-    Platform.REDDIT,
-    Platform.BLUESKY,
-    Platform.DISCORD,
-    Platform.LINE,
-    Platform.YOUTUBE,
-)
 
 @Composable
 fun VaultScreen(
     modifier: Modifier = Modifier,
+    pendingEntryId: String? = null,
+    onPendingEntryConsumed: () -> Unit = {},
     onGoToGrab: () -> Unit = {},
     viewModel: VaultViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = GrabemTheme.colors
+
+    androidx.compose.runtime.LaunchedEffect(pendingEntryId, uiState.entries) {
+        if (!pendingEntryId.isNullOrBlank()) {
+            if (viewModel.openEntryById(pendingEntryId)) {
+                onPendingEntryConsumed()
+            }
+        }
+    }
 
     Column(
         modifier = modifier
@@ -198,41 +192,6 @@ fun VaultScreen(
             }
         }
 
-        // Platform Filter Chips
-        LazyRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = GrabemSpacing.sm),
-            contentPadding = PaddingValues(horizontal = GrabemSpacing.lg),
-            horizontalArrangement = Arrangement.spacedBy(GrabemSpacing.sm),
-        ) {
-            items(vaultPlatformFilters, key = { it?.name ?: "ALL" }) { platform ->
-                val selected = uiState.selectedPlatform == platform
-                Surface(
-                    onClick = { viewModel.selectPlatform(platform) },
-                    shape = CircleShape,
-                    color = if (selected) colors.primaryAction else colors.surfaceElevated,
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (selected) colors.primaryAction else colors.borderGraphite,
-                    ),
-                    tonalElevation = 0.dp,
-                    modifier = Modifier.defaultMinSize(minHeight = GrabemSpacing.touchTargetMin),
-                ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 14.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = platform?.displayName ?: "All",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (selected) colors.onPrimaryAction else colors.textSecondary,
-                        )
-                    }
-                }
-            }
-        }
-
         if (uiState.entries.isEmpty()) {
             Box(
                 modifier = Modifier
@@ -241,7 +200,7 @@ fun VaultScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 GrabEmEmptyState(
-                    title = if (uiState.query.isNotBlank() || uiState.selectedPlatform != null || uiState.selectedTab != VaultMediaTab.ALL) {
+                    title = if (uiState.query.isNotBlank() || uiState.selectedTab != VaultMediaTab.ALL) {
                         "No Matching Media"
                     } else {
                         "Nothing Saved Yet"

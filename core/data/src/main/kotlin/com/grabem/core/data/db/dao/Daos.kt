@@ -142,14 +142,12 @@ interface VaultDao {
         """
         SELECT * FROM vault_entries
         WHERE is_deleted = 0
-          AND (:platform IS NULL OR platform = :platform)
           AND (:mediaType IS NULL OR media_type = :mediaType)
           AND (:query = '' OR title LIKE '%' || :query || '%' OR author LIKE '%' || :query || '%' OR local_filename LIKE '%' || :query || '%')
         ORDER BY created_at DESC
         """,
     )
     fun observeActiveEntries(
-        platform: Platform?,
         mediaType: MediaType?,
         query: String,
     ): Flow<List<VaultEntryEntity>>

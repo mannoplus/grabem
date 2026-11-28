@@ -421,8 +421,61 @@ private fun FloatingDraggableWindow(
                             }
                         }
                         MiniHudIconButton(
+                            onClick = {
+                                hudInteractionTick++
+                                when (state.downloadState) {
+                                    is PlayerDownloadHudState.Idle,
+                                    is PlayerDownloadHudState.Failed,
+                                    -> controller.triggerDownloadFromPlayer()
+                                    is PlayerDownloadHudState.Saved -> onOpenVault()
+                                    is PlayerDownloadHudState.Downloading -> Unit
+                                }
+                            },
+                            contentDescription = when (val dl = state.downloadState) {
+                                is PlayerDownloadHudState.Downloading -> "Downloading ${dl.progressPercent}%"
+                                is PlayerDownloadHudState.Saved -> "Saved. Open in Vault"
+                                is PlayerDownloadHudState.Failed -> "Download failed. Tap to retry"
+                                PlayerDownloadHudState.Idle -> "Download video"
+                            },
+                        ) {
+                            when (val dl = state.downloadState) {
+                                is PlayerDownloadHudState.Downloading -> {
+                                    CircularProgressIndicator(
+                                        progress = { (dl.progressPercent / 100f).coerceIn(0.05f, 1f) },
+                                        strokeWidth = 2.dp,
+                                        color = colors.primaryAction,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                                is PlayerDownloadHudState.Saved -> {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = null,
+                                        tint = colors.highlightAmber,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                is PlayerDownloadHudState.Failed -> {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = colors.statusError,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                PlayerDownloadHudState.Idle -> {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Download,
+                                        contentDescription = null,
+                                        tint = colors.primaryAction,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                        MiniHudIconButton(
                             onClick = controller::toggleFullscreen,
-                            contentDescription = "Expand to fullscreen",
+                            contentDescription = "Open in App",
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Fullscreen,

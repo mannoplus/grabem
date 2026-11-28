@@ -67,7 +67,6 @@ interface MediaStoreRepository {
 
 interface VaultRepository {
     fun observeEntries(
-        platform: Platform? = null,
         mediaType: MediaType? = null,
         query: String = "",
     ): Flow<List<VaultEntry>>

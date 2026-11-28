@@ -21,25 +21,33 @@ _OG_TAG_REV_RE = re.compile(
 )
 
 
+def _matches_domain(host: str, domain: str) -> bool:
+    clean_host = host.strip().lower().rstrip(".")
+    clean_domain = domain.strip().lower().rstrip(".")
+    if not clean_host or not clean_domain:
+        return False
+    return clean_host == clean_domain or clean_host.endswith("." + clean_domain)
+
+
 def detect_platform(url: str) -> str:
     host = (urlparse(url).hostname or "").lower()
-    if "youtube.com" in host or host == "youtu.be" or host.endswith(".youtu.be"):
+    if _matches_domain(host, "youtube.com") or _matches_domain(host, "youtube-nocookie.com") or _matches_domain(host, "youtu.be"):
         return "YOUTUBE"
-    if "instagram.com" in host or host == "instagr.am":
+    if _matches_domain(host, "instagram.com") or _matches_domain(host, "instagr.am"):
         return "INSTAGRAM"
-    if "threads.net" in host or "threads.com" in host:
+    if _matches_domain(host, "threads.net") or _matches_domain(host, "threads.com"):
         return "THREADS"
-    if host == "x.com" or host.endswith(".x.com") or "twitter.com" in host or host == "t.co":
+    if _matches_domain(host, "x.com") or _matches_domain(host, "twitter.com") or _matches_domain(host, "fxtwitter.com") or _matches_domain(host, "vxtwitter.com") or _matches_domain(host, "t.co"):
         return "X"
-    if "tiktok.com" in host:
+    if _matches_domain(host, "tiktok.com"):
         return "TIKTOK"
-    if "reddit.com" in host or host in ("redd.it", "v.redd.it", "i.redd.it"):
+    if _matches_domain(host, "reddit.com") or _matches_domain(host, "redd.it"):
         return "REDDIT"
-    if "bsky.app" in host or "bsky.social" in host:
+    if _matches_domain(host, "bsky.app") or _matches_domain(host, "bsky.social") or _matches_domain(host, "bsky.dev"):
         return "BLUESKY"
-    if "discordapp.com" in host or "discordapp.net" in host or "discord.com" in host:
+    if _matches_domain(host, "discordapp.com") or _matches_domain(host, "discordapp.net") or _matches_domain(host, "discord.com"):
         return "DISCORD"
-    if "line.me" in host:
+    if _matches_domain(host, "line.me") or _matches_domain(host, "lin.ee"):
         return "LINE"
     return "GENERIC"
 
@@ -214,29 +222,42 @@ def resolve_bluesky_atproto(url: str, timeout_sec: int = 15) -> dict[str, Any] |
 
 
 def resolve_opengraph_fallback(url: str, platform: str, timeout_sec: int = 15) -> dict[str, Any] | None:
-    """Extract og:video / og:image metadata for public LINE VOOM or Threads pages."""
+    """Extract og:video / og:image / JSON-LD metadata for public pages, following HTTP redirects."""
     import requests
 
-    resp = requests.get(
-        url,
-        timeout=timeout_sec,
-        headers={
-            "User-Agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36",
-            "Accept": "text/html,application/xhtml+xml",
-        },
-    )
+    try:
+        resp = requests.get(
+            url,
+            timeout=timeout_sec,
+            allow_redirects=True,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36",
+                "Accept": "text/html,application/xhtml+xml",
+            },
+        )
+    except requests.RequestException:
+        return None
     if resp.status_code in (401, 403):
         raise GrabExtractorError("AUTH_REQUIRED", f"{platform} requires login.", platform=platform, http_status=resp.status_code)
-    resp.raise_for_status()
+    if resp.status_code >= 400:
+        return None
 
     tags: dict[str, str] = {}
-    body = resp.text[:250_000]
+    body = (resp.text or "")[:250_000]
     for k, v in _OG_TAG_RE.findall(body):
         tags.setdefault(k.lower(), html.unescape(v))
     for v, k in _OG_TAG_REV_RE.findall(body):
         tags.setdefault(k.lower(), html.unescape(v))
 
-    video_url = tags.get("og:video:secure_url") or tags.get("og:video:url") or tags.get("og:video")
+    video_url = (
+        tags.get("og:video:secure_url")
+        or tags.get("og:video:url")
+        or tags.get("og:video")
+    )
+    if not video_url:
+        m_vid = re.search(r'"contentUrl"\s*:\s*"(https?://[^"]+\.(?:mp4|m3u8)[^"]*)"', body, re.IGNORECASE)
+        if m_vid:
+            video_url = html.unescape(m_vid.group(1).replace("\\/", "/"))
     image_url = tags.get("og:image")
     title = (tags.get("og:title") or f"{platform.title()} Post").strip()
 

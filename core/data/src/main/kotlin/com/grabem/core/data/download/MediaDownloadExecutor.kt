@@ -36,7 +36,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
 sealed interface DownloadExecutionOutcome {
-    data class Completed(val mediastoreUri: String) : DownloadExecutionOutcome
+    data class Completed(
+        val mediastoreUri: String,
+        val vaultEntryId: String = "",
+        val title: String = "",
+        val filename: String = "",
+    ) : DownloadExecutionOutcome
     data object StoppedPaused : DownloadExecutionOutcome
     data object StoppedCancelled : DownloadExecutionOutcome
     data class RetryableFailure(val errorCode: String, val message: String) : DownloadExecutionOutcome
@@ -207,6 +212,7 @@ class MediaDownloadExecutor @Inject constructor(
                 )
             }
             val completedAt = nowProvider()
+            val directVaultEntryId = "vault_${UUID.randomUUID()}"
             database.withTransaction {
                 itemDao.updateProgress(
                     itemId = itemId,
@@ -222,7 +228,7 @@ class MediaDownloadExecutor @Inject constructor(
                 )
                 vaultDao.upsertEntry(
                     VaultEntryEntity(
-                        entryId = "vault_${UUID.randomUUID()}",
+                        entryId = directVaultEntryId,
                         itemId = itemId,
                         platform = batch.platform,
                         mediaType = initialItem.mediaType,
@@ -243,7 +249,12 @@ class MediaDownloadExecutor @Inject constructor(
                 )
             }
             DownloadBatchAggregateCalculator.recompute(batchDao, itemDao, batch.batchId, completedAt)
-            return DownloadExecutionOutcome.Completed(saveResult.uriString)
+            return DownloadExecutionOutcome.Completed(
+                mediastoreUri = saveResult.uriString,
+                vaultEntryId = directVaultEntryId,
+                title = batch.title,
+                filename = initialItem.localFilename,
+            )
         }
 
         // 1. PROBING (Just-in-time fresh stream resolution + cookie handoff)
@@ -382,6 +393,7 @@ class MediaDownloadExecutor @Inject constructor(
 
         // 5. COMPLETED + Vault insert + Aggregate Recompute
         val completedAt = nowProvider()
+        val savedVaultEntryId = "vault_${UUID.randomUUID()}"
         database.withTransaction {
             itemDao.updateProgress(
                 itemId = itemId,
@@ -397,7 +409,7 @@ class MediaDownloadExecutor @Inject constructor(
             )
             vaultDao.upsertEntry(
                 VaultEntryEntity(
-                    entryId = "vault_${UUID.randomUUID()}",
+                    entryId = savedVaultEntryId,
                     itemId = itemId,
                     platform = batch.platform,
                     mediaType = initialItem.mediaType,
@@ -418,7 +430,12 @@ class MediaDownloadExecutor @Inject constructor(
             )
         }
         DownloadBatchAggregateCalculator.recompute(batchDao, itemDao, batch.batchId, completedAt)
-        return DownloadExecutionOutcome.Completed(saveResult.uriString)
+        return DownloadExecutionOutcome.Completed(
+            mediastoreUri = saveResult.uriString,
+            vaultEntryId = savedVaultEntryId,
+            title = batch.title,
+            filename = finalFilename,
+        )
     }
 
     private suspend fun resolveFreshStreams(

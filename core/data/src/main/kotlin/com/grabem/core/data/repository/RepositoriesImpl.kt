@@ -28,11 +28,10 @@ class VaultRepositoryImpl @Inject constructor(
 ) : VaultRepository {
 
     override fun observeEntries(
-        platform: Platform?,
         mediaType: MediaType?,
         query: String,
     ): Flow<List<VaultEntry>> =
-        vaultDao.observeActiveEntries(platform, mediaType, query.trim())
+        vaultDao.observeActiveEntries(mediaType, query.trim())
             .map { entities -> entities.map { it.toDomain() } }
 
     override suspend fun upsertEntries(entries: List<VaultEntry>) {

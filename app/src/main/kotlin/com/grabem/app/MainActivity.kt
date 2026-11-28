@@ -55,6 +55,7 @@ import androidx.navigation.compose.rememberNavController
 import com.grabem.app.player.FloatingVideoWindowOverlay
 import com.grabem.app.player.PipPlayerActivity
 import com.grabem.app.share.BrowserHandoffContract
+import com.grabem.core.data.download.MediaDownloadNotificationHelper
 import com.grabem.core.designsystem.theme.GrabemTheme
 import com.grabem.core.domain.model.CookieStatus
 import com.grabem.core.domain.model.ItemStatus
@@ -108,6 +109,7 @@ data class MainShellUiState(
     val pendingBrowserUrl: String? = null,
     val pendingBrowserHandoff: BrowserHandoffPayload? = null,
     val pendingVaultDeepLink: Boolean = false,
+    val pendingVaultEntryId: String? = null,
 )
 
 @HiltViewModel
@@ -119,14 +121,15 @@ class MainShellViewModel @Inject constructor(
     private val _pendingBrowserUrl = MutableStateFlow<String?>(null)
     private val _pendingBrowserHandoff = MutableStateFlow<BrowserHandoffPayload?>(null)
     private val _pendingVaultDeepLink = MutableStateFlow(false)
+    private val _pendingVaultEntryId = MutableStateFlow<String?>(null)
 
     val uiState: StateFlow<MainShellUiState> = combine(
         downloadRepository.observeBatchesWithItems(),
         cookieVaultRepository.observeSessions(),
         _pendingBrowserUrl,
         _pendingBrowserHandoff,
-        _pendingVaultDeepLink,
-    ) { batches, sessions, browserUrl, browserHandoff, openVault ->
+        combine(_pendingVaultDeepLink, _pendingVaultEntryId) { openVault, entryId -> openVault to entryId },
+    ) { batches, sessions, browserUrl, browserHandoff, (openVault, entryId) ->
         val activeCount = batches.sumOf { bwi ->
             bwi.items.count {
                 it.status == ItemStatus.QUEUED ||
@@ -144,6 +147,7 @@ class MainShellViewModel @Inject constructor(
             pendingBrowserUrl = browserUrl,
             pendingBrowserHandoff = browserHandoff,
             pendingVaultDeepLink = openVault,
+            pendingVaultEntryId = entryId,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -167,12 +171,17 @@ class MainShellViewModel @Inject constructor(
         _pendingBrowserHandoff.value = null
     }
 
-    fun requestVaultDeepLink() {
+    fun requestVaultDeepLink(entryId: String? = null) {
+        _pendingVaultEntryId.value = entryId?.takeIf { it.isNotBlank() }
         _pendingVaultDeepLink.value = true
     }
 
     fun consumeVaultDeepLink() {
         _pendingVaultDeepLink.value = false
+    }
+
+    fun consumeVaultEntryId() {
+        _pendingVaultEntryId.value = null
     }
 }
 
@@ -261,6 +270,11 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+            return
+        }
+        if (intent.action == MediaDownloadNotificationHelper.ACTION_OPEN_VAULT_ITEM) {
+            val entryId = intent.getStringExtra(MediaDownloadNotificationHelper.EXTRA_VAULT_ENTRY_ID)
+            shellViewModel.requestVaultDeepLink(entryId)
             return
         }
         val handoff = BrowserHandoffContract.parseHandoff(intent)
@@ -415,6 +429,8 @@ private fun GrabemShell(
             }
             composable<VaultRoute> {
                 VaultScreen(
+                    pendingEntryId = shellState.pendingVaultEntryId,
+                    onPendingEntryConsumed = shellViewModel::consumeVaultEntryId,
                     onGoToGrab = { navigateToTopLevel(GrabRoute) },
                 )
             }

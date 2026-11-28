@@ -119,6 +119,7 @@ import com.grabem.core.media.player.PipAvailabilityGuard
 import com.grabem.core.media.player.PipSupportStatus
 import com.grabem.core.media.player.VideoDimensionAnalyzer
 import dagger.hilt.android.AndroidEntryPoint
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -161,6 +162,7 @@ class PipPlayerActivity : ComponentActivity() {
     lateinit var downloadRepository: DownloadRepository
 
     private val stageState = MutableStateFlow(PipStageState())
+    private val enqueueInFlight = AtomicBoolean(false)
     private var hasEnteredPip = false
     private var autoEnterPipRequestedAtMs: Long = 0L
     private var autoPipFlowActive: Boolean = false
@@ -440,55 +442,62 @@ class PipPlayerActivity : ComponentActivity() {
         if (currentDl is PlayerDownloadHudState.Downloading || currentDl is PlayerDownloadHudState.Saved) {
             return
         }
+        if (!enqueueInFlight.compareAndSet(false, true)) {
+            return
+        }
         lifecycleScope.launch {
-            val request = EnqueueBatchRequest(
-                sourceUrl = payload.sourceUrl,
-                platform = payload.platform,
-                title = payload.batchTitle.ifBlank { "${payload.platform.displayName} Media" },
-                author = payload.author,
-                bypassCookieWarning = true,
-                items = slides.mapIndexed { idx, slide ->
-                    BatchEnqueueItemSpec(
-                        itemIndex = idx,
-                        mediaType = slide.mediaType,
-                        engineUsed = slide.engineUsed,
-                        formatId = slide.formatId,
-                        qualityLabel = slide.qualityLabel.ifBlank {
-                            if (slide.mediaType == MediaType.VIDEO) "Video" else "Photo"
-                        },
-                        mimeType = slide.mimeType.ifBlank {
-                            if (slide.mediaType == MediaType.VIDEO) "video/mp4" else "image/jpeg"
-                        },
-                        filename = slide.filename ?: "grabem_${System.currentTimeMillis()}_$idx.${if (slide.mediaType == MediaType.VIDEO) "mp4" else "jpg"}",
-                        targetUrl = slide.mediaUrl,
-                    )
-                },
-            )
-            orchestrator.enqueueBatch(request).fold(
-                onSuccess = { outcome ->
-                    if (outcome is EnqueueBatchOutcome.Enqueued) {
+            try {
+                val request = EnqueueBatchRequest(
+                    sourceUrl = payload.sourceUrl,
+                    platform = payload.platform,
+                    title = payload.batchTitle.ifBlank { "${payload.platform.displayName} Media" },
+                    author = payload.author,
+                    bypassCookieWarning = true,
+                    items = slides.mapIndexed { idx, slide ->
+                        BatchEnqueueItemSpec(
+                            itemIndex = idx,
+                            mediaType = slide.mediaType,
+                            engineUsed = slide.engineUsed,
+                            formatId = slide.formatId,
+                            qualityLabel = slide.qualityLabel.ifBlank {
+                                if (slide.mediaType == MediaType.VIDEO) "Video" else "Photo"
+                            },
+                            mimeType = slide.mimeType.ifBlank {
+                                if (slide.mediaType == MediaType.VIDEO) "video/mp4" else "image/jpeg"
+                            },
+                            filename = slide.filename ?: "grabem_${System.currentTimeMillis()}_$idx.${if (slide.mediaType == MediaType.VIDEO) "mp4" else "jpg"}",
+                            targetUrl = slide.mediaUrl,
+                        )
+                    },
+                )
+                orchestrator.enqueueBatch(request).fold(
+                    onSuccess = { outcome ->
+                        if (outcome is EnqueueBatchOutcome.Enqueued) {
+                            stageState.update {
+                                it.copy(
+                                    activeBatchId = outcome.batchId,
+                                    batchDownloadState = PlayerDownloadHudState.Downloading(
+                                        progressPercent = 0,
+                                        itemId = outcome.itemIds.firstOrNull().orEmpty(),
+                                    ),
+                                )
+                            }
+                        }
+                    },
+                    onFailure = { err ->
                         stageState.update {
                             it.copy(
-                                activeBatchId = outcome.batchId,
-                                batchDownloadState = PlayerDownloadHudState.Downloading(
-                                    progressPercent = 0,
-                                    itemId = outcome.itemIds.firstOrNull().orEmpty(),
+                                batchDownloadState = PlayerDownloadHudState.Failed(
+                                    message = err.message ?: "Unable to queue media",
+                                    itemId = null,
                                 ),
                             )
                         }
-                    }
-                },
-                onFailure = { err ->
-                    stageState.update {
-                        it.copy(
-                            batchDownloadState = PlayerDownloadHudState.Failed(
-                                message = err.message ?: "Unable to queue media",
-                                itemId = null,
-                            ),
-                        )
-                    }
-                },
-            )
+                    },
+                )
+            } finally {
+                enqueueInFlight.set(false)
+            }
         }
     }
 

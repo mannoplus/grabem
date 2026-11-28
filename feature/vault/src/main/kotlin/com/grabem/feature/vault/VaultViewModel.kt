@@ -3,7 +3,6 @@ package com.grabem.feature.vault
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.grabem.core.domain.model.MediaType
-import com.grabem.core.domain.model.Platform
 import com.grabem.core.domain.model.VaultEntry
 import com.grabem.core.domain.repository.VaultRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -27,7 +26,6 @@ enum class VaultMediaTab(val label: String, val filterType: MediaType?) {
 data class VaultUiState(
     val query: String = "",
     val selectedTab: VaultMediaTab = VaultMediaTab.ALL,
-    val selectedPlatform: Platform? = null,
     val entries: List<VaultEntry> = emptyList(),
     val activeEntry: VaultEntry? = null,
     val missingFilesDetected: Int = 0,
@@ -41,19 +39,16 @@ class VaultViewModel @Inject constructor(
 
     private val _query = MutableStateFlow("")
     private val _selectedTab = MutableStateFlow(VaultMediaTab.ALL)
-    private val _selectedPlatform = MutableStateFlow<Platform?>(null)
     private val _activeEntry = MutableStateFlow<VaultEntry?>(null)
     private val _missingFilesCount = MutableStateFlow(0)
 
     private val entriesFlow = combine(
-        _selectedPlatform,
         _selectedTab,
         _query,
-    ) { platform, tab, query ->
-        Triple(platform, tab.filterType, query)
-    }.flatMapLatest { (platform, mediaType, query) ->
+    ) { tab, query ->
+        tab.filterType to query
+    }.flatMapLatest { (mediaType, query) ->
         vaultRepository.observeEntries(
-            platform = platform,
             mediaType = mediaType,
             query = query,
         )
@@ -62,17 +57,16 @@ class VaultViewModel @Inject constructor(
     val uiState: StateFlow<VaultUiState> = combine(
         _query,
         _selectedTab,
-        _selectedPlatform,
         entriesFlow,
-        combine(_activeEntry, _missingFilesCount) { active, missing -> active to missing },
-    ) { query, tab, platform, entries, (active, missing) ->
+        _activeEntry,
+        _missingFilesCount,
+    ) { query, tab, entries, active, missing ->
         val syncedActive = active?.let { current ->
             entries.firstOrNull { it.entryId == current.entryId } ?: current
         }
         VaultUiState(
             query = query,
             selectedTab = tab,
-            selectedPlatform = platform,
             entries = entries,
             activeEntry = syncedActive,
             missingFilesDetected = missing,
@@ -91,12 +85,14 @@ class VaultViewModel @Inject constructor(
         _selectedTab.value = tab
     }
 
-    fun selectPlatform(platform: Platform?) {
-        _selectedPlatform.value = platform
-    }
-
     fun openEntry(entry: VaultEntry) {
         _activeEntry.value = entry
+    }
+
+    fun openEntryById(entryId: String): Boolean {
+        val match = uiState.value.entries.firstOrNull { it.entryId == entryId } ?: return false
+        _activeEntry.value = match
+        return true
     }
 
     fun closePlayer() {

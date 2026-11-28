@@ -2,46 +2,56 @@ package com.grabem.core.domain.util
 
 import com.grabem.core.domain.model.Platform
 import java.net.URI
+import java.util.Locale
 
 /**
- * Classifies canonical HTTP(S) URLs into supported Grab'em source platforms.
+ * Classifies canonical HTTP(S) URLs into supported Grab'em source platforms using strict
+ * parsed-hostname matching (`host == domain || host.endsWith(".$domain")`).
  */
 object PlatformDetector {
+
+    fun matchesDomain(host: String, domain: String): Boolean {
+        val normalizedHost = host.trim().lowercase(Locale.US).trimEnd('.')
+        val normalizedDomain = domain.trim().lowercase(Locale.US).trimEnd('.')
+        if (normalizedHost.isEmpty() || normalizedDomain.isEmpty()) return false
+        return normalizedHost == normalizedDomain || normalizedHost.endsWith(".$normalizedDomain")
+    }
+
     fun detectFromUrl(rawUrl: String): Platform {
-        val host = runCatching { URI(rawUrl).host?.lowercase() }.getOrNull().orEmpty()
+        val host = runCatching { URI(rawUrl.trim()).host?.lowercase(Locale.US) }.getOrNull().orEmpty()
+        if (host.isBlank()) return Platform.GENERIC
         return when {
-            host.contains("youtube.com") ||
-                host.contains("youtube-nocookie.com") ||
-                host == "youtu.be" ||
-                host.endsWith(".youtu.be") -> Platform.YOUTUBE
+            matchesDomain(host, "youtube.com") ||
+                matchesDomain(host, "youtube-nocookie.com") ||
+                matchesDomain(host, "youtu.be") -> Platform.YOUTUBE
 
-            host.contains("instagram.com") || host == "instagr.am" -> Platform.INSTAGRAM
+            matchesDomain(host, "instagram.com") ||
+                matchesDomain(host, "instagr.am") -> Platform.INSTAGRAM
 
-            host.contains("threads.net") || host.contains("threads.com") -> Platform.THREADS
+            matchesDomain(host, "threads.net") ||
+                matchesDomain(host, "threads.com") -> Platform.THREADS
 
-            host == "x.com" ||
-                host.endsWith(".x.com") ||
-                host.contains("twitter.com") ||
-                host.contains("fxtwitter.com") ||
-                host.contains("vxtwitter.com") ||
-                host == "t.co" -> Platform.X
+            matchesDomain(host, "x.com") ||
+                matchesDomain(host, "twitter.com") ||
+                matchesDomain(host, "fxtwitter.com") ||
+                matchesDomain(host, "vxtwitter.com") ||
+                matchesDomain(host, "t.co") -> Platform.X
 
-            host.contains("tiktok.com") -> Platform.TIKTOK
+            matchesDomain(host, "tiktok.com") -> Platform.TIKTOK
 
-            host.contains("reddit.com") ||
-                host == "redd.it" ||
-                host == "v.redd.it" ||
-                host == "i.redd.it" -> Platform.REDDIT
+            matchesDomain(host, "reddit.com") ||
+                matchesDomain(host, "redd.it") -> Platform.REDDIT
 
-            host.contains("bsky.app") ||
-                host.contains("bsky.social") ||
-                host.contains("bsky.dev") -> Platform.BLUESKY
+            matchesDomain(host, "bsky.app") ||
+                matchesDomain(host, "bsky.social") ||
+                matchesDomain(host, "bsky.dev") -> Platform.BLUESKY
 
-            host.contains("discordapp.com") ||
-                host.contains("discordapp.net") ||
-                host.contains("discord.com") -> Platform.DISCORD
+            matchesDomain(host, "discordapp.com") ||
+                matchesDomain(host, "discordapp.net") ||
+                matchesDomain(host, "discord.com") -> Platform.DISCORD
 
-            host.contains("line.me") || host == "lin.ee" -> Platform.LINE
+            matchesDomain(host, "line.me") ||
+                matchesDomain(host, "lin.ee") -> Platform.LINE
 
             else -> Platform.GENERIC
         }

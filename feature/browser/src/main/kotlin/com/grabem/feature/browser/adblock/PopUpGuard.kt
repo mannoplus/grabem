@@ -1,11 +1,19 @@
 package com.grabem.feature.browser.adblock
 
 import java.net.URI
+import java.net.URLDecoder
+import java.nio.charset.StandardCharsets
 import java.util.Locale
 
 sealed interface PopUpGuardDecision {
     data object Allow : PopUpGuardDecision
     data class Block(val reason: String, val targetUrl: String?) : PopUpGuardDecision
+}
+
+sealed interface SafeNavigationDecision {
+    data object AllowInWebView : SafeNavigationDecision
+    data class LoadFallbackUrl(val fallbackUrl: String) : SafeNavigationDecision
+    data class BlockUnsupportedScheme(val scheme: String, val reason: String) : SafeNavigationDecision
 }
 
 /**
@@ -45,6 +53,63 @@ object PopUpGuard {
         "line.me",
         "discord.com",
     )
+
+    /**
+     * Always-on safe WebView URL scheme & `intent://` guard.
+     * Prevents `ERR_UNKNOWN_URL_SCHEME` on app-specific schemes (`barcelona://`, `instagram://`,
+     * `market://`, `tel:`, etc.) and only follows `intent://` `S.browser_fallback_url` when its
+     * decoded scheme is `http` or `https`.
+     */
+    fun evaluateSafeWebViewNavigation(targetUrl: String): SafeNavigationDecision {
+        val trimmed = targetUrl.trim()
+        if (trimmed.isEmpty()) return SafeNavigationDecision.AllowInWebView
+        if (trimmed.equals("about:blank", ignoreCase = true)) return SafeNavigationDecision.AllowInWebView
+
+        val schemeEnd = trimmed.indexOf(':')
+        if (schemeEnd <= 0) {
+            return SafeNavigationDecision.AllowInWebView
+        }
+        val scheme = trimmed.substring(0, schemeEnd).lowercase(Locale.US)
+        if (scheme == "http" || scheme == "https") {
+            return SafeNavigationDecision.AllowInWebView
+        }
+        if (scheme == "intent") {
+            val fallback = extractSafeIntentFallbackUrl(trimmed)
+            return if (fallback != null) {
+                SafeNavigationDecision.LoadFallbackUrl(fallback)
+            } else {
+                SafeNavigationDecision.BlockUnsupportedScheme(
+                    scheme = "intent",
+                    reason = "Blocked external intent:// link without safe http(s) fallback",
+                )
+            }
+        }
+        return SafeNavigationDecision.BlockUnsupportedScheme(
+            scheme = scheme,
+            reason = "Blocked unsupported $scheme:// scheme in WebView",
+        )
+    }
+
+    internal fun extractSafeIntentFallbackUrl(intentUrl: String): String? {
+        val fragmentIdx = intentUrl.indexOf("#Intent;", ignoreCase = true)
+        if (fragmentIdx < 0) return null
+        val params = intentUrl.substring(fragmentIdx + "#Intent;".length)
+        val fallbackEntry = params.split(';')
+            .firstOrNull { it.startsWith("S.browser_fallback_url=", ignoreCase = true) }
+            ?: return null
+        val rawValue = fallbackEntry.substringAfter('=')
+        if (rawValue.isBlank()) return null
+        val decoded = runCatching {
+            URLDecoder.decode(rawValue, StandardCharsets.UTF_8.name())
+        }.getOrNull()?.trim() ?: return null
+        val uri = runCatching { URI(decoded) }.getOrNull() ?: return null
+        val fallbackScheme = uri.scheme?.lowercase(Locale.US)
+        return if ((fallbackScheme == "http" || fallbackScheme == "https") && !uri.host.isNullOrBlank()) {
+            decoded
+        } else {
+            null
+        }
+    }
 
     fun evaluateCreateWindow(
         targetUrl: String?,

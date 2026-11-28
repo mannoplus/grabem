@@ -108,7 +108,8 @@ class SmartUrlRouter @Inject constructor() {
                 )
 
                 Platform.DISCORD -> {
-                    val isCdn = host.contains("cdn.discordapp.com") || host.contains("media.discordapp.net")
+                    val isCdn = PlatformDetector.matchesDomain(host, "cdn.discordapp.com") ||
+                        PlatformDetector.matchesDomain(host, "media.discordapp.net")
                     val expiryMs = if (isCdn) parseDiscordExpiryMs(uri.rawQuery) else null
                     val expired = expiryMs != null && nowEpochMs >= expiryMs
                     RouteDecision(

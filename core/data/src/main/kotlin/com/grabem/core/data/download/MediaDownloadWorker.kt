@@ -72,9 +72,17 @@ class MediaDownloadWorker @AssistedInject constructor(
         )
 
         return when (outcome) {
-            is DownloadExecutionOutcome.Completed -> Result.success(
-                workDataOf(KEY_MEDIASTORE_URI to outcome.mediastoreUri),
-            )
+            is DownloadExecutionOutcome.Completed -> {
+                notificationHelper.postDownloadCompletedNotification(
+                    itemId = itemId,
+                    entryId = outcome.vaultEntryId,
+                    title = outcome.title.ifBlank { title },
+                    filename = outcome.filename,
+                )
+                Result.success(
+                    workDataOf(KEY_MEDIASTORE_URI to outcome.mediastoreUri),
+                )
+            }
             DownloadExecutionOutcome.StoppedPaused,
             DownloadExecutionOutcome.StoppedCancelled,
             -> Result.success()

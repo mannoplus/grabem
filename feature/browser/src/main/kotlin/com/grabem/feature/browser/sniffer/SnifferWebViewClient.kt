@@ -12,6 +12,7 @@ import com.grabem.feature.browser.adblock.AdBlockEngine
 import com.grabem.feature.browser.adblock.CosmeticFilterInjector
 import com.grabem.feature.browser.adblock.PopUpGuard
 import com.grabem.feature.browser.adblock.PopUpGuardDecision
+import com.grabem.feature.browser.adblock.SafeNavigationDecision
 import java.io.ByteArrayInputStream
 import java.net.URI
 
@@ -99,6 +100,21 @@ class SnifferWebViewClient(
     ): Boolean {
         val targetUrl = request?.url?.toString().orEmpty()
         if (targetUrl.isBlank()) return false
+
+        // Always-on scheme safety guard (prevents ERR_UNKNOWN_URL_SCHEME and unsafe intent:// launches)
+        when (val safeDecision = PopUpGuard.evaluateSafeWebViewNavigation(targetUrl)) {
+            SafeNavigationDecision.AllowInWebView -> Unit
+            is SafeNavigationDecision.LoadFallbackUrl -> {
+                view?.loadUrl(safeDecision.fallbackUrl)
+                return true
+            }
+            is SafeNavigationDecision.BlockUnsupportedScheme -> {
+                if (safeDecision.scheme == "intent" || safeDecision.scheme == "market") {
+                    onBlockedRequest(AdBlockCategory.POPUP)
+                }
+                return true
+            }
+        }
 
         val pageHost = currentPageHost.ifBlank { extractHost(currentPageUrl) }
         val decision = PopUpGuard.evaluateNavigationRedirect(

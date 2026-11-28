@@ -29,6 +29,7 @@ import com.grabem.core.domain.repository.DownloadRepository
 import com.grabem.core.domain.repository.UserPreferencesRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineDispatcher
@@ -84,6 +85,7 @@ class GrabPlayerController @Inject constructor(
     private val _baseState = MutableStateFlow(BasePlayerState())
     private val _activeDownloadItemId = MutableStateFlow<String?>(null)
     private val _transientDownloadError = MutableStateFlow<String?>(null)
+    private val enqueueInFlight = AtomicBoolean(false)
 
     private var exoPlayer: ExoPlayer? = null
     private var progressTickerJob: Job? = null
@@ -280,44 +282,51 @@ class GrabPlayerController @Inject constructor(
         ) {
             return
         }
+        if (!enqueueInFlight.compareAndSet(false, true)) {
+            return
+        }
 
         _transientDownloadError.value = null
         scope.launch(ioDispatcher) {
-            val ext = inferFileExtension(request.mimeType, request.streamUrl)
-            val safeFilename = request.filename?.takeIf { it.isNotBlank() }
-                ?: "${sanitizeTitle(request.title)}.$ext"
-            val enqueueRequest = EnqueueBatchRequest(
-                sourceUrl = request.canonicalSourceUrl.ifBlank { request.streamUrl },
-                platform = request.platform,
-                title = request.title.ifBlank { "Grabbed Video" },
-                author = request.author,
-                bypassCookieWarning = true,
-                items = listOf(
-                    BatchEnqueueItemSpec(
-                        itemIndex = 0,
-                        mediaType = MediaType.VIDEO,
-                        engineUsed = request.engineUsed,
-                        formatId = request.formatId,
-                        qualityLabel = request.qualityLabel,
-                        mimeType = request.mimeType.ifBlank { "video/mp4" },
-                        filename = safeFilename,
-                        targetUrl = request.streamUrl,
+            try {
+                val ext = inferFileExtension(request.mimeType, request.streamUrl)
+                val safeFilename = request.filename?.takeIf { it.isNotBlank() }
+                    ?: "${sanitizeTitle(request.title)}.$ext"
+                val enqueueRequest = EnqueueBatchRequest(
+                    sourceUrl = request.canonicalSourceUrl.ifBlank { request.streamUrl },
+                    platform = request.platform,
+                    title = request.title.ifBlank { "Grabbed Video" },
+                    author = request.author,
+                    bypassCookieWarning = true,
+                    items = listOf(
+                        BatchEnqueueItemSpec(
+                            itemIndex = 0,
+                            mediaType = MediaType.VIDEO,
+                            engineUsed = request.engineUsed,
+                            formatId = request.formatId,
+                            qualityLabel = request.qualityLabel,
+                            mimeType = request.mimeType.ifBlank { "video/mp4" },
+                            filename = safeFilename,
+                            targetUrl = request.streamUrl,
+                        ),
                     ),
-                ),
-            )
-            orchestrator.enqueueBatch(enqueueRequest).fold(
-                onSuccess = { outcome ->
-                    if (outcome is EnqueueBatchOutcome.Enqueued) {
-                        val firstId = outcome.itemIds.firstOrNull()
-                        if (firstId != null) {
-                            _activeDownloadItemId.value = firstId
+                )
+                orchestrator.enqueueBatch(enqueueRequest).fold(
+                    onSuccess = { outcome ->
+                        if (outcome is EnqueueBatchOutcome.Enqueued) {
+                            val firstId = outcome.itemIds.firstOrNull()
+                            if (firstId != null) {
+                                _activeDownloadItemId.value = firstId
+                            }
                         }
-                    }
-                },
-                onFailure = { err ->
-                    _transientDownloadError.value = err.message ?: "Unable to queue video"
-                },
-            )
+                    },
+                    onFailure = { err ->
+                        _transientDownloadError.value = err.message ?: "Unable to queue video"
+                    },
+                )
+            } finally {
+                enqueueInFlight.set(false)
+            }
         }
     }
 
