@@ -80,6 +80,7 @@ interface VaultRepository {
 interface DownloadRepository {
     fun observeBatchesWithItems(): Flow<List<BatchWithItems>>
     suspend fun enqueueBatch(batch: DownloadBatch, items: List<DownloadItem>)
+    suspend fun deleteBatch(batchId: String)
 }
 
 /**

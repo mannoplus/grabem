@@ -16,6 +16,15 @@ object GrabemSpacing {
     val activeBorderWidth = 1.5.dp
 }
 
+/**
+ * Restrained elevation for OLED surfaces. Shadows stay soft and low-opacity; separation from the
+ * pitch-black canvas is still primarily carried by the crisp graphite outline.
+ */
+object GrabemElevation {
+    val card = 6.dp
+    val menu = 12.dp
+}
+
 val GrabemShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
     small = RoundedCornerShape(12.dp),

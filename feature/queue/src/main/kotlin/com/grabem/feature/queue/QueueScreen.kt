@@ -38,12 +38,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -53,13 +58,20 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.grabem.core.common.ByteFormatters
+import com.grabem.core.designsystem.component.CardActionsMenu
+import com.grabem.core.designsystem.component.CardMoreButton
 import com.grabem.core.designsystem.component.ClawProgressBar
+import com.grabem.core.designsystem.component.ConfirmActionDialog
 import com.grabem.core.designsystem.component.GrabEmCard
 import com.grabem.core.designsystem.component.GrabEmEmptyState
 import com.grabem.core.designsystem.component.GrabEmWordmarkHeader
 import com.grabem.core.designsystem.component.ImpactStatusPill
 import com.grabem.core.designsystem.component.PlatformBadge
 import com.grabem.core.designsystem.component.StatusTone
+import com.grabem.core.designsystem.component.deleteCardAction
+import com.grabem.core.designsystem.component.editCardAction
+import com.grabem.core.designsystem.component.shareCardAction
+import com.grabem.core.designsystem.component.shareText
 import com.grabem.core.designsystem.theme.GrabemShapes
 import com.grabem.core.designsystem.theme.GrabemSpacing
 import com.grabem.core.designsystem.theme.GrabemTheme
@@ -77,6 +89,9 @@ fun QueueScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = GrabemTheme.colors
+    val context = LocalContext.current
+    var batchPendingDelete by remember { mutableStateOf<BatchWithItems?>(null) }
+    var detailsBatch by remember { mutableStateOf<BatchWithItems?>(null) }
 
     Column(
         modifier = modifier
@@ -125,6 +140,31 @@ fun QueueScreen(
             }
         }
 
+        // Current section header — filters map to Active / Completed / Failed views.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = GrabemSpacing.lg, vertical = GrabemSpacing.sm),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = when (uiState.filter) {
+                    QueueFilter.ALL -> "All Grabs"
+                    QueueFilter.ACTIVE -> "Active Grabs"
+                    QueueFilter.COMPLETED -> "Completed Grabs"
+                    QueueFilter.FAILED -> "Failed Grabs"
+                },
+                style = MaterialTheme.typography.headlineSmall,
+                color = colors.textPrimary,
+            )
+            Text(
+                text = "${uiState.batches.size} ${if (uiState.batches.size == 1) "batch" else "batches"}",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textSecondary,
+            )
+        }
+
         if (uiState.batches.isEmpty()) {
             Box(
                 modifier = Modifier
@@ -165,11 +205,129 @@ fun QueueScreen(
                         onOpenVault = onOpenVault,
                         onPauseItem = viewModel::pauseItem,
                         onCancelItem = viewModel::cancelItem,
+                        onEdit = { detailsBatch = batchWithItems },
+                        onShare = {
+                            shareText(
+                                context = context,
+                                subject = batchWithItems.batch.title,
+                                text = "${batchWithItems.batch.title}\n${batchWithItems.batch.sourceUrl}",
+                            )
+                        },
+                        onDelete = { batchPendingDelete = batchWithItems },
                     )
                 }
             }
         }
     }
+
+    batchPendingDelete?.let { batch ->
+        ConfirmActionDialog(
+            title = "Remove Grab from Queue?",
+            message = "Cancels any active download for \"${batch.batch.title}\" and removes the batch from the queue. Media already saved in the Vault is not affected.",
+            confirmLabel = "Remove",
+            onConfirm = {
+                viewModel.deleteBatch(batch.batch.batchId)
+                batchPendingDelete = null
+            },
+            onDismiss = { batchPendingDelete = null },
+        )
+    }
+
+    detailsBatch?.let { batch ->
+        BatchDetailsDialog(
+            batchWithItems = batch,
+            onDismiss = { detailsBatch = null },
+            onPause = {
+                viewModel.pauseBatch(batch.batch.batchId)
+                detailsBatch = null
+            },
+            onResume = {
+                viewModel.resumeBatch(batch.batch.batchId)
+                detailsBatch = null
+            },
+            onRetry = {
+                viewModel.retryFailedOnly(batch.batch.batchId)
+                detailsBatch = null
+            },
+            onCancel = {
+                viewModel.cancelBatch(batch.batch.batchId)
+                detailsBatch = null
+            },
+            onOpenVault = {
+                onOpenVault()
+                detailsBatch = null
+            },
+        )
+    }
+}
+
+@Composable
+private fun BatchDetailsDialog(
+    batchWithItems: BatchWithItems,
+    onDismiss: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onRetry: () -> Unit,
+    onCancel: () -> Unit,
+    onOpenVault: () -> Unit,
+) {
+    val colors = GrabemTheme.colors
+    val batch = batchWithItems.batch
+    val failedCount = batchWithItems.items.count { it.status == ItemStatus.FAILED }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surfaceElevated,
+        titleContentColor = colors.textPrimary,
+        textContentColor = colors.textSecondary,
+        title = { Text(text = batch.title, style = MaterialTheme.typography.headlineSmall) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(GrabemSpacing.sm)) {
+                Text(
+                    text = batch.sourceUrl,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${batch.status.name} • ${batch.completedItems}/${batch.totalItems} saved" +
+                        if (failedCount > 0) " • $failedCount failed" else "",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textPrimary,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(GrabemSpacing.sm)) {
+                    when (batch.status) {
+                        BatchStatus.QUEUED, BatchStatus.RUNNING -> TextButton(onClick = onPause) {
+                            Text("Pause", color = colors.primaryAction)
+                        }
+                        BatchStatus.PAUSED -> TextButton(onClick = onResume) {
+                            Text("Resume", color = colors.primaryAction)
+                        }
+                        BatchStatus.FAILED, BatchStatus.PARTIAL_FAILURE -> if (failedCount > 0) {
+                            TextButton(onClick = onRetry) {
+                                Text("Retry Failed", color = colors.primaryAction)
+                            }
+                        }
+                        BatchStatus.COMPLETED -> TextButton(onClick = onOpenVault) {
+                            Text("View in Vault", color = colors.highlightAmber)
+                        }
+                        BatchStatus.CANCELLED -> Unit
+                    }
+                    TextButton(onClick = onCancel) {
+                        Text("Cancel", color = colors.statusError)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.defaultMinSize(minHeight = GrabemSpacing.touchTargetMin),
+            ) {
+                Text("Done", color = colors.textSecondary)
+            }
+        },
+    )
 }
 
 @Composable
@@ -184,8 +342,12 @@ private fun BatchQueueCard(
     onOpenVault: () -> Unit,
     onPauseItem: (String) -> Unit,
     onCancelItem: (String) -> Unit,
+    onEdit: () -> Unit,
+    onShare: () -> Unit,
+    onDelete: () -> Unit,
 ) {
     val colors = GrabemTheme.colors
+    var menuExpanded by remember { mutableStateOf(false) }
     val batch = batchWithItems.batch
     val items = batchWithItems.items
     val failedCount = items.count { it.status == ItemStatus.FAILED }
@@ -220,150 +382,129 @@ private fun BatchQueueCard(
         else -> colors.borderGraphite
     }
 
-    GrabEmCard(borderColor = borderColor) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(GrabemSpacing.md),
-            verticalAlignment = Alignment.CenterVertically,
+    Box(modifier = Modifier.fillMaxWidth()) {
+        GrabEmCard(
+            borderColor = borderColor,
+            onLongClick = { menuExpanded = true },
         ) {
-            Box(
-                modifier = Modifier
-                    .size(72.dp)
-                    .clip(GrabemShapes.small)
-                    .background(colors.surfaceElevatedAlt)
-                    .border(1.dp, colors.borderGraphite, GrabemShapes.small),
-            ) {
-                AsyncImage(
-                    model = batch.thumbnailUrl,
-                    contentDescription = batch.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                Box(modifier = Modifier.align(Alignment.BottomStart).padding(4.dp)) {
-                    PlatformBadge(platform = batch.platform, showFullName = false)
-                }
-            }
-
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(GrabemSpacing.md),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Box(
+                        modifier = Modifier
+                        .size(72.dp)
+                        .clip(GrabemShapes.small)
+                        .background(colors.surfaceElevatedAlt)
+                        .border(1.dp, colors.borderGraphite, GrabemShapes.small),
+                ) {
+                    AsyncImage(
+                        model = batch.thumbnailUrl,
+                        contentDescription = batch.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Box(modifier = Modifier.align(Alignment.BottomStart).padding(4.dp)) {
+                        PlatformBadge(platform = batch.platform, showFullName = false)
+                    }
+                }
+
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = batch.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.textPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        ImpactStatusPill(
+                            label = statusLabel,
+                            tone = statusTone,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        CardMoreButton(expanded = menuExpanded, onClick = { menuExpanded = true })
+                    }
+
+                    val telemetryText = buildString {
+                        if (batch.totalItems > 1) {
+                            append("${batch.completedItems} of ${batch.totalItems} saved")
+                        } else {
+                            append(items.firstOrNull()?.qualityLabel ?: "Media")
+                        }
+                        if (totalExpected > 0L) {
+                            append(" • ")
+                            append("${ByteFormatters.formatBytes(totalDownloaded)} / ${ByteFormatters.formatBytes(totalExpected)}")
+                        } else if (totalDownloaded > 0L) {
+                            append(" • ")
+                            append(ByteFormatters.formatBytes(totalDownloaded))
+                        }
+                        if (batch.status == BatchStatus.RUNNING && !hasIndeterminateStage) {
+                            append(" • ${(aggregateProgress * 100).toInt()}%")
+                        }
+                    }
                     Text(
-                        text = batch.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.textPrimary,
-                        maxLines = 2,
+                        text = telemetryText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.textSecondary,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    ImpactStatusPill(
-                        label = statusLabel,
-                        tone = statusTone,
-                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
-
-                val telemetryText = buildString {
-                    if (batch.totalItems > 1) {
-                        append("${batch.completedItems} of ${batch.totalItems} saved")
-                    } else {
-                        append(items.firstOrNull()?.qualityLabel ?: "Media")
-                    }
-                    if (totalExpected > 0L) {
-                        append(" • ")
-                        append("${ByteFormatters.formatBytes(totalDownloaded)} / ${ByteFormatters.formatBytes(totalExpected)}")
-                    } else if (totalDownloaded > 0L) {
-                        append(" • ")
-                        append(ByteFormatters.formatBytes(totalDownloaded))
-                    }
-                    if (batch.status == BatchStatus.RUNNING && !hasIndeterminateStage) {
-                        append(" • ${(aggregateProgress * 100).toInt()}%")
-                    }
-                }
-                Text(
-                    text = telemetryText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
-        }
 
-        Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-        ClawProgressBar(
-            progress = aggregateProgress,
-            isIndeterminate = hasIndeterminateStage,
-            isActiveTransfer = batch.status == BatchStatus.RUNNING,
-            isCompleted = batch.status == BatchStatus.COMPLETED,
-        )
+            ClawProgressBar(
+                progress = aggregateProgress,
+                isIndeterminate = hasIndeterminateStage,
+                isActiveTransfer = batch.status == BatchStatus.RUNNING,
+                isCompleted = batch.status == BatchStatus.COMPLETED,
+            )
 
-        Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-        // Action Controls (>= 48dp touch targets)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            when (batch.status) {
-                BatchStatus.RUNNING, BatchStatus.QUEUED -> {
-                    OutlinedButton(
-                        onClick = onPauseBatch,
-                        border = BorderStroke(1.dp, colors.borderGraphite),
-                        shape = CircleShape,
-                        modifier = Modifier.defaultMinSize(minHeight = GrabemSpacing.touchTargetMin),
-                    ) {
-                        Icon(Icons.Rounded.Pause, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Pause", color = colors.textPrimary)
+            // Action Controls (>= 48dp touch targets)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                when (batch.status) {
+                    BatchStatus.RUNNING, BatchStatus.QUEUED -> {
+                        OutlinedButton(
+                            onClick = onPauseBatch,
+                            border = BorderStroke(1.dp, colors.borderGraphite),
+                            shape = CircleShape,
+                            modifier = Modifier.defaultMinSize(minHeight = GrabemSpacing.touchTargetMin),
+                        ) {
+                            Icon(Icons.Rounded.Pause, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Pause", color = colors.textPrimary)
+                        }
+                        IconButton(
+                            onClick = onCancelBatch,
+                            modifier = Modifier.size(GrabemSpacing.touchTargetMin),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Cancel,
+                                contentDescription = "Cancel batch",
+                                tint = colors.statusError,
+                            )
+                        }
                     }
-                    IconButton(
-                        onClick = onCancelBatch,
-                        modifier = Modifier.size(GrabemSpacing.touchTargetMin),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Cancel,
-                            contentDescription = "Cancel batch",
-                            tint = colors.statusError,
-                        )
-                    }
-                }
 
-                BatchStatus.PAUSED -> {
-                    Button(
-                        onClick = onResumeBatch,
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.primaryAction,
-                            contentColor = colors.onPrimaryAction,
-                        ),
-                        modifier = Modifier.defaultMinSize(minHeight = GrabemSpacing.touchTargetMin),
-                    ) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Resume")
-                    }
-                    IconButton(
-                        onClick = onCancelBatch,
-                        modifier = Modifier.size(GrabemSpacing.touchTargetMin),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Cancel,
-                            contentDescription = "Cancel batch",
-                            tint = colors.statusError,
-                        )
-                    }
-                }
-
-                BatchStatus.PARTIAL_FAILURE, BatchStatus.FAILED -> {
-                    if (failedCount > 0) {
+                    BatchStatus.PAUSED -> {
                         Button(
-                            onClick = onRetryFailed,
+                            onClick = onResumeBatch,
                             shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = colors.primaryAction,
@@ -371,76 +512,113 @@ private fun BatchQueueCard(
                             ),
                             modifier = Modifier.defaultMinSize(minHeight = GrabemSpacing.touchTargetMin),
                         ) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Retry Failed ($failedCount)")
+                            Text("Resume")
+                        }
+                        IconButton(
+                            onClick = onCancelBatch,
+                            modifier = Modifier.size(GrabemSpacing.touchTargetMin),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Cancel,
+                                contentDescription = "Cancel batch",
+                                tint = colors.statusError,
+                            )
                         }
                     }
+
+                    BatchStatus.PARTIAL_FAILURE, BatchStatus.FAILED -> {
+                        if (failedCount > 0) {
+                            Button(
+                                onClick = onRetryFailed,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colors.primaryAction,
+                                    contentColor = colors.onPrimaryAction,
+                                ),
+                                modifier = Modifier.defaultMinSize(minHeight = GrabemSpacing.touchTargetMin),
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Retry Failed ($failedCount)")
+                            }
+                        }
+                        IconButton(
+                            onClick = onCancelBatch,
+                            modifier = Modifier.size(GrabemSpacing.touchTargetMin),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Cancel,
+                                contentDescription = "Cancel batch",
+                                tint = colors.textSecondary,
+                            )
+                        }
+                    }
+
+                    BatchStatus.COMPLETED -> {
+                        Button(
+                            onClick = onOpenVault,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.highlightAmber,
+                                contentColor = colors.onHighlightAmber,
+                            ),
+                            modifier = Modifier.defaultMinSize(minHeight = GrabemSpacing.touchTargetMin),
+                        ) {
+                            Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("View in Vault")
+                        }
+                    }
+
+                    BatchStatus.CANCELLED -> Unit
+                }
+
+                Spacer(modifier = Modifier.weight(1f))
+
+                if (items.size > 1) {
                     IconButton(
-                        onClick = onCancelBatch,
+                        onClick = onToggleExpand,
                         modifier = Modifier.size(GrabemSpacing.touchTargetMin),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Cancel,
-                            contentDescription = "Cancel batch",
-                            tint = colors.textSecondary,
+                            imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = if (isExpanded) "Collapse items" else "Expand ${items.size} items",
+                            tint = colors.textPrimary,
                         )
                     }
                 }
+            }
 
-                BatchStatus.COMPLETED -> {
-                    Button(
-                        onClick = onOpenVault,
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.highlightAmber,
-                            contentColor = colors.onHighlightAmber,
-                        ),
-                        modifier = Modifier.defaultMinSize(minHeight = GrabemSpacing.touchTargetMin),
-                    ) {
-                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("View in Vault")
+            // Expandable Child Items Section for Carousels
+            AnimatedVisibility(visible = isExpanded && items.size > 1) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = GrabemSpacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(GrabemSpacing.sm),
+                ) {
+                    HorizontalDivider(thickness = 1.dp, color = colors.borderGraphite)
+                    items.forEach { child ->
+                        ChildItemRow(
+                            item = child,
+                            onPause = { onPauseItem(child.itemId) },
+                            onCancel = { onCancelItem(child.itemId) },
+                        )
                     }
                 }
-
-                BatchStatus.CANCELLED -> Unit
-            }
-
-            Spacer(modifier = Modifier.weight(1f))
-
-            if (items.size > 1) {
-                IconButton(
-                    onClick = onToggleExpand,
-                    modifier = Modifier.size(GrabemSpacing.touchTargetMin),
-                ) {
-                    Icon(
-                        imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                        contentDescription = if (isExpanded) "Collapse items" else "Expand ${items.size} items",
-                        tint = colors.textPrimary,
-                    )
-                }
             }
         }
-
-        // Expandable Child Items Section for Carousels
-        AnimatedVisibility(visible = isExpanded && items.size > 1) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = GrabemSpacing.sm),
-                verticalArrangement = Arrangement.spacedBy(GrabemSpacing.sm),
-            ) {
-                HorizontalDivider(thickness = 1.dp, color = colors.borderGraphite)
-                items.forEach { child ->
-                    ChildItemRow(
-                        item = child,
-                        onPause = { onPauseItem(child.itemId) },
-                        onCancel = { onCancelItem(child.itemId) },
-                    )
-                }
-            }
-        }
+        CardActionsMenu(
+            expanded = menuExpanded,
+            actions = listOf(
+                editCardAction(onEdit),
+                shareCardAction(onShare),
+                deleteCardAction(onDelete),
+            ),
+            onDismissRequest = { menuExpanded = false },
+        )
     }
 }
 

@@ -346,6 +346,14 @@ class GrabViewModel @Inject constructor(
         }
     }
 
+    /** Cancels in-flight work and removes the batch (and its items) from the queue. */
+    fun deleteBatch(batchId: String) {
+        viewModelScope.launch {
+            orchestrator.cancelBatch(batchId)
+            downloadRepository.deleteBatch(batchId)
+        }
+    }
+
     private fun maybeAutoPlayResolvedVideo(
         probe: MediaProbeResult,
         preferredFormatId: String?,

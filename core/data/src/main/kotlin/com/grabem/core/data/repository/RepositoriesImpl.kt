@@ -80,4 +80,9 @@ class DownloadRepositoryImpl @Inject constructor(
             itemDao.upsertItems(items.map { it.toEntity() })
         }
     }
+
+    override suspend fun deleteBatch(batchId: String) {
+        // download_items are removed by the foreign-key cascade on download_batches.
+        batchDao.deleteBatch(batchId)
+    }
 }

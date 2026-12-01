@@ -4,7 +4,7 @@ import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,11 +45,16 @@ import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,11 +62,18 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.grabem.core.common.ByteFormatters
+import com.grabem.core.designsystem.component.CardActionsMenu
+import com.grabem.core.designsystem.component.CardMoreButton
+import com.grabem.core.designsystem.component.ConfirmActionDialog
 import com.grabem.core.designsystem.component.GrabEmEmptyState
 import com.grabem.core.designsystem.component.GrabEmWordmarkHeader
 import com.grabem.core.designsystem.component.ImpactStatusPill
 import com.grabem.core.designsystem.component.PlatformBadge
 import com.grabem.core.designsystem.component.StatusTone
+import com.grabem.core.designsystem.component.deleteCardAction
+import com.grabem.core.designsystem.component.editCardAction
+import com.grabem.core.designsystem.component.shareCardAction
+import com.grabem.core.designsystem.theme.GrabemElevation
 import com.grabem.core.designsystem.theme.GrabemShapes
 import com.grabem.core.designsystem.theme.GrabemSpacing
 import com.grabem.core.designsystem.theme.GrabemTheme
@@ -78,6 +90,8 @@ fun VaultScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = GrabemTheme.colors
+    val context = LocalContext.current
+    var pendingDeleteEntry by remember { mutableStateOf<VaultEntry?>(null) }
 
     androidx.compose.runtime.LaunchedEffect(pendingEntryId, uiState.entries) {
         if (!pendingEntryId.isNullOrBlank()) {
@@ -192,6 +206,30 @@ fun VaultScreen(
             }
         }
 
+        // Current section header — media tabs filter this single grid.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = GrabemSpacing.lg, vertical = GrabemSpacing.sm),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = if (uiState.selectedTab == VaultMediaTab.ALL) {
+                    "All Saved Media"
+                } else {
+                    "Saved ${uiState.selectedTab.label}"
+                },
+                style = MaterialTheme.typography.headlineSmall,
+                color = colors.textPrimary,
+            )
+            Text(
+                text = "${uiState.entries.size} items",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textSecondary,
+            )
+        }
+
         if (uiState.entries.isEmpty()) {
             Box(
                 modifier = Modifier
@@ -230,10 +268,25 @@ fun VaultScreen(
                     VaultMediaGridTile(
                         entry = entry,
                         onClick = { viewModel.openEntry(entry) },
+                        onEdit = { viewModel.openEntry(entry) },
+                        onShare = { shareVaultEntry(context, entry) },
+                        onDelete = { pendingDeleteEntry = entry },
                     )
                 }
             }
         }
+    }
+
+    pendingDeleteEntry?.let { entry ->
+        ConfirmActionDialog(
+            title = "Delete Grabbed Media?",
+            message = "Removes \"${entry.title}\" from your Vault and deletes the saved file from MediaStore.",
+            onConfirm = {
+                viewModel.deleteEntry(entry)
+                pendingDeleteEntry = null
+            },
+            onDismiss = { pendingDeleteEntry = null },
+        )
     }
 
     uiState.activeEntry?.let { entry ->
@@ -250,20 +303,30 @@ fun VaultScreen(
 private fun VaultMediaGridTile(
     entry: VaultEntry,
     onClick: () -> Unit,
+    onEdit: () -> Unit,
+    onShare: () -> Unit,
+    onDelete: () -> Unit,
 ) {
     val colors = GrabemTheme.colors
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(GrabemShapes.medium)
-            .background(colors.surfaceElevated)
-            .border(
-                width = GrabemSpacing.borderWidth,
-                color = if (entry.isMissingOnDisk) colors.statusError else colors.borderGraphite,
-                shape = GrabemShapes.medium,
-            )
-            .clickable(role = Role.Button, onClick = onClick),
-    ) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .shadow(GrabemElevation.card, GrabemShapes.medium)
+                .clip(GrabemShapes.medium)
+                .background(colors.surfaceElevated)
+                .border(
+                    width = GrabemSpacing.borderWidth,
+                    color = if (entry.isMissingOnDisk) colors.statusError else colors.borderGraphite,
+                    shape = GrabemShapes.medium,
+                )
+                .combinedClickable(
+                    role = Role.Button,
+                    onClick = onClick,
+                    onLongClick = { menuExpanded = true },
+                ),
+        ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -357,25 +420,41 @@ private fun VaultMediaGridTile(
             }
         }
 
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+                .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = entry.title,
-                style = MaterialTheme.typography.titleSmall,
-                color = colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = ByteFormatters.formatBytes(entry.fileSizeBytes),
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.textTertiary,
-                maxLines = 1,
-            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = entry.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = ByteFormatters.formatBytes(entry.fileSizeBytes),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                )
+            }
+            CardMoreButton(expanded = menuExpanded, onClick = { menuExpanded = true })
         }
+        }
+        CardActionsMenu(
+            expanded = menuExpanded,
+            actions = listOf(
+                editCardAction(onEdit),
+                shareCardAction(onShare),
+                deleteCardAction(onDelete),
+            ),
+            onDismissRequest = { menuExpanded = false },
+        )
     }
 }

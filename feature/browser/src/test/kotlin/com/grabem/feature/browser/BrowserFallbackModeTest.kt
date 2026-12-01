@@ -204,6 +204,7 @@ class BrowserFallbackModeTest {
         private val flow = MutableStateFlow<List<BatchWithItems>>(emptyList())
         override fun observeBatchesWithItems(): Flow<List<BatchWithItems>> = flow
         override suspend fun enqueueBatch(batch: DownloadBatch, items: List<DownloadItem>) {}
+        override suspend fun deleteBatch(batchId: String) {}
     }
 
     private class FakePrefsRepository(initial: UserPreferences) : UserPreferencesRepository {

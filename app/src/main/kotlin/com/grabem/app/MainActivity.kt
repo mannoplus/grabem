@@ -13,12 +13,21 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.Downloading
@@ -38,7 +47,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
@@ -57,6 +69,7 @@ import com.grabem.app.player.PipPlayerActivity
 import com.grabem.app.share.BrowserHandoffContract
 import com.grabem.core.data.download.MediaDownloadNotificationHelper
 import com.grabem.core.designsystem.theme.GrabemTheme
+import com.grabem.core.designsystem.theme.LocalReducedMotion
 import com.grabem.core.domain.model.CookieStatus
 import com.grabem.core.domain.model.ItemStatus
 import com.grabem.core.domain.player.BrowserHandoffPayload
@@ -345,31 +358,74 @@ private fun GrabemShell(
                         val selected = currentDestination
                             ?.hierarchy
                             ?.any { it.hasRoute(destination.route::class) } == true
+                        val motionDuration = if (LocalReducedMotion.current) 0 else 200
+                        val iconColor by animateColorAsState(
+                            targetValue = if (selected) colors.primaryAction else colors.inactiveSecondary,
+                            animationSpec = tween(motionDuration),
+                            label = "NavIconColor",
+                        )
+                        val labelColor by animateColorAsState(
+                            targetValue = if (selected) colors.primaryAction else colors.inactiveSecondary,
+                            animationSpec = tween(motionDuration),
+                            label = "NavLabelColor",
+                        )
+                        val indicatorColor by animateColorAsState(
+                            targetValue = if (selected) {
+                                colors.primaryAction.copy(alpha = 0.16f)
+                            } else {
+                                colors.bgCanvas.copy(alpha = 0f)
+                            },
+                            animationSpec = tween(motionDuration),
+                            label = "NavIndicatorColor",
+                        )
+                        val iconScale by animateFloatAsState(
+                            targetValue = if (selected) 1.1f else 1f,
+                            animationSpec = tween(motionDuration),
+                            label = "NavIconScale",
+                        )
+                        val indicatorWidth by animateDpAsState(
+                            targetValue = if (selected) 18.dp else 0.dp,
+                            animationSpec = tween(motionDuration),
+                            label = "NavIndicatorWidth",
+                        )
 
                         NavigationBarItem(
                             selected = selected,
                             onClick = { navigateToTopLevel(destination.route) },
                             icon = {
-                                BadgedBox(
-                                    badge = {
-                                        when {
-                                            destination.route == QueueRoute && shellState.activeQueueCount > 0 -> {
-                                                Badge(
-                                                    containerColor = colors.primaryAction,
-                                                    contentColor = colors.onPrimaryAction,
-                                                ) {
-                                                    Text("${shellState.activeQueueCount}")
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    BadgedBox(
+                                        badge = {
+                                            when {
+                                                destination.route == QueueRoute && shellState.activeQueueCount > 0 -> {
+                                                    Badge(
+                                                        containerColor = colors.primaryAction,
+                                                        contentColor = colors.onPrimaryAction,
+                                                    ) {
+                                                        Text("${shellState.activeQueueCount}")
+                                                    }
+                                                }
+                                                destination.route == SettingsRoute && shellState.hasExpiredCookie -> {
+                                                    Badge(containerColor = colors.statusError)
                                                 }
                                             }
-                                            destination.route == SettingsRoute && shellState.hasExpiredCookie -> {
-                                                Badge(containerColor = colors.statusError)
-                                            }
-                                        }
-                                    },
-                                ) {
-                                    Icon(
-                                        imageVector = destination.icon,
-                                        contentDescription = destination.label,
+                                        },
+                                    ) {
+                                        Icon(
+                                            imageVector = destination.icon,
+                                            contentDescription = destination.label,
+                                            modifier = Modifier.scale(iconScale),
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .width(indicatorWidth)
+                                            .height(2.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(colors.primaryAction),
                                     )
                                 }
                             },
@@ -377,15 +433,16 @@ private fun GrabemShell(
                                 Text(
                                     text = destination.label,
                                     style = MaterialTheme.typography.bodySmall,
+                                    color = labelColor,
                                     maxLines = 1,
                                 )
                             },
                             colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = colors.primaryAction,
-                                selectedTextColor = colors.primaryAction,
-                                indicatorColor = colors.primaryAction.copy(alpha = 0.14f),
-                                unselectedIconColor = colors.inactiveSecondary,
-                                unselectedTextColor = colors.inactiveSecondary,
+                                selectedIconColor = iconColor,
+                                selectedTextColor = labelColor,
+                                indicatorColor = indicatorColor,
+                                unselectedIconColor = iconColor,
+                                unselectedTextColor = labelColor,
                             ),
                         )
                     }

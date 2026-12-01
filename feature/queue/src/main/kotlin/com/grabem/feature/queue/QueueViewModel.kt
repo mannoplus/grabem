@@ -33,7 +33,7 @@ data class QueueUiState(
 
 @HiltViewModel
 class QueueViewModel @Inject constructor(
-    downloadRepository: DownloadRepository,
+    private val downloadRepository: DownloadRepository,
     private val orchestrator: BatchDownloadOrchestrator,
 ) : ViewModel() {
 
@@ -105,6 +105,14 @@ class QueueViewModel @Inject constructor(
 
     fun cancelBatch(batchId: String) {
         viewModelScope.launch { orchestrator.cancelBatch(batchId) }
+    }
+
+    /** Cancels in-flight work and removes the batch (and its items) from the queue. */
+    fun deleteBatch(batchId: String) {
+        viewModelScope.launch {
+            orchestrator.cancelBatch(batchId)
+            downloadRepository.deleteBatch(batchId)
+        }
     }
 
     fun pauseItem(itemId: String) {
