@@ -1,8 +1,10 @@
 package com.grabem.core.designsystem.component
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -10,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,11 +35,13 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +54,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -209,27 +215,55 @@ fun GrabEmUrlInput(
             Spacer(modifier = Modifier.width(4.dp))
 
             val canGrab = value.isNotBlank() && !isScanning
+            val grabInteractionSource = remember { MutableInteractionSource() }
+            val isGrabPressed by grabInteractionSource.collectIsPressedAsState()
+            val grabScale by animateFloatAsState(
+                targetValue = if (isGrabPressed && canGrab && !reducedMotion) 0.94f else 1f,
+                animationSpec = tween(durationMillis = if (reducedMotion) 0 else 110),
+                label = "grab-button-scale",
+            )
+            val grabBg by animateColorAsState(
+                targetValue = when {
+                    isScanning -> MaterialTheme.colorScheme.primaryContainer
+                    canGrab -> colors.primaryAction
+                    else -> colors.surfaceElevatedAlt
+                },
+                animationSpec = tween(durationMillis = if (reducedMotion) 0 else 150),
+                label = "grab-button-bg",
+            )
             Box(
                 modifier = Modifier
                     .size(GrabemSpacing.touchTargetMin)
+                    .graphicsLayer {
+                        scaleX = grabScale
+                        scaleY = grabScale
+                    }
                     .clip(CircleShape)
-                    .background(if (canGrab) colors.primaryAction else colors.surfaceElevatedAlt)
+                    .background(grabBg)
                     .clickable(
                         enabled = canGrab,
                         role = Role.Button,
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
+                        interactionSource = grabInteractionSource,
+                        indication = ripple(bounded = true, color = colors.onPrimaryAction),
                         onClick = onGrabClick,
                     )
                     .semantics { contentDescription = if (isScanning) "Scanning URL" else "Grab media" },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.ArrowDownward,
-                    contentDescription = null,
-                    tint = if (canGrab) colors.onPrimaryAction else colors.inactiveSecondary,
-                    modifier = Modifier.size(22.dp),
-                )
+                if (isScanning) {
+                    CircularProgressIndicator(
+                        color = colors.highlightAmber,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp),
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.ArrowDownward,
+                        contentDescription = null,
+                        tint = if (canGrab) colors.onPrimaryAction else colors.inactiveSecondary,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
             }
         }
 

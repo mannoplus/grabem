@@ -114,7 +114,7 @@ fun PlatformBadge(
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.primaryAction,
             )
-            if (showFullName) {
+            if (showFullName && platform.displayName != platform.shortCode) {
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = platform.displayName,

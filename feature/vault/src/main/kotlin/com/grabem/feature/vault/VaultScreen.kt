@@ -62,8 +62,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.grabem.core.common.ByteFormatters
-import com.grabem.core.designsystem.component.CardActionsMenu
-import com.grabem.core.designsystem.component.CardMoreButton
+import com.grabem.core.designsystem.component.CardMoreButtonStyle
+import com.grabem.core.designsystem.component.CardMoreMenuAnchor
 import com.grabem.core.designsystem.component.ConfirmActionDialog
 import com.grabem.core.designsystem.component.GrabEmEmptyState
 import com.grabem.core.designsystem.component.GrabEmWordmarkHeader
@@ -309,24 +309,30 @@ private fun VaultMediaGridTile(
 ) {
     val colors = GrabemTheme.colors
     var menuExpanded by remember { mutableStateOf(false) }
-    Box(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .shadow(GrabemElevation.card, GrabemShapes.medium)
-                .clip(GrabemShapes.medium)
-                .background(colors.surfaceElevated)
-                .border(
-                    width = GrabemSpacing.borderWidth,
-                    color = if (entry.isMissingOnDisk) colors.statusError else colors.borderGraphite,
-                    shape = GrabemShapes.medium,
-                )
-                .combinedClickable(
-                    role = Role.Button,
-                    onClick = onClick,
-                    onLongClick = { menuExpanded = true },
-                ),
-        ) {
+    val menuActions = remember(onEdit, onShare, onDelete) {
+        listOf(
+            editCardAction(onEdit),
+            shareCardAction(onShare),
+            deleteCardAction(onDelete),
+        )
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(GrabemElevation.card, GrabemShapes.medium)
+            .clip(GrabemShapes.medium)
+            .background(colors.surfaceElevated)
+            .border(
+                width = GrabemSpacing.borderWidth,
+                color = if (entry.isMissingOnDisk) colors.statusError else colors.borderGraphite,
+                shape = GrabemShapes.medium,
+            )
+            .combinedClickable(
+                role = Role.Button,
+                onClick = onClick,
+                onLongClick = { menuExpanded = true },
+            ),
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -444,17 +450,14 @@ private fun VaultMediaGridTile(
                     maxLines = 1,
                 )
             }
-            CardMoreButton(expanded = menuExpanded, onClick = { menuExpanded = true })
+            CardMoreMenuAnchor(
+                expanded = menuExpanded,
+                actions = menuActions,
+                onOpen = { menuExpanded = true },
+                onDismiss = { menuExpanded = false },
+                style = CardMoreButtonStyle.Standard,
+                contentDescription = "More options for ${entry.title}",
+            )
         }
-        }
-        CardActionsMenu(
-            expanded = menuExpanded,
-            actions = listOf(
-                editCardAction(onEdit),
-                shareCardAction(onShare),
-                deleteCardAction(onDelete),
-            ),
-            onDismissRequest = { menuExpanded = false },
-        )
     }
 }

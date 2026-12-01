@@ -58,8 +58,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.grabem.core.common.ByteFormatters
-import com.grabem.core.designsystem.component.CardActionsMenu
-import com.grabem.core.designsystem.component.CardMoreButton
+import com.grabem.core.designsystem.component.CardMoreButtonStyle
+import com.grabem.core.designsystem.component.CardMoreMenuAnchor
 import com.grabem.core.designsystem.component.ClawProgressBar
 import com.grabem.core.designsystem.component.ConfirmActionDialog
 import com.grabem.core.designsystem.component.GrabEmCard
@@ -282,6 +282,22 @@ private fun BatchDetailsDialog(
         title = { Text(text = batch.title, style = MaterialTheme.typography.headlineSmall) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(GrabemSpacing.sm)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(GrabemSpacing.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PlatformBadge(platform = batch.platform, showFullName = true)
+                    ImpactStatusPill(
+                        label = "${batch.completedItems}/${batch.totalItems} saved",
+                        tone = when (batch.status) {
+                            BatchStatus.COMPLETED -> StatusTone.COMPLETED
+                            BatchStatus.FAILED -> StatusTone.ERROR
+                            BatchStatus.PARTIAL_FAILURE, BatchStatus.PAUSED -> StatusTone.WARNING
+                            BatchStatus.RUNNING, BatchStatus.QUEUED -> StatusTone.INFO
+                            BatchStatus.CANCELLED -> StatusTone.INACTIVE
+                        },
+                    )
+                }
                 Text(
                     text = batch.sourceUrl,
                     style = MaterialTheme.typography.bodySmall,
@@ -289,32 +305,50 @@ private fun BatchDetailsDialog(
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    text = "${batch.status.name} • ${batch.completedItems}/${batch.totalItems} saved" +
-                        if (failedCount > 0) " • $failedCount failed" else "",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.textPrimary,
-                )
+                if (failedCount > 0) {
+                    Text(
+                        text = "$failedCount item${if (failedCount == 1) "" else "s"} failed",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.statusError,
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(GrabemSpacing.sm)) {
                     when (batch.status) {
-                        BatchStatus.QUEUED, BatchStatus.RUNNING -> TextButton(onClick = onPause) {
+                        BatchStatus.QUEUED, BatchStatus.RUNNING -> TextButton(
+                            onClick = onPause,
+                            modifier = Modifier.defaultMinSize(minHeight = GrabemSpacing.touchTargetMin),
+                        ) {
                             Text("Pause", color = colors.primaryAction)
                         }
-                        BatchStatus.PAUSED -> TextButton(onClick = onResume) {
+                        BatchStatus.PAUSED -> TextButton(
+                            onClick = onResume,
+                            modifier = Modifier.defaultMinSize(minHeight = GrabemSpacing.touchTargetMin),
+                        ) {
                             Text("Resume", color = colors.primaryAction)
                         }
                         BatchStatus.FAILED, BatchStatus.PARTIAL_FAILURE -> if (failedCount > 0) {
-                            TextButton(onClick = onRetry) {
+                            TextButton(
+                                onClick = onRetry,
+                                modifier = Modifier.defaultMinSize(minHeight = GrabemSpacing.touchTargetMin),
+                            ) {
                                 Text("Retry Failed", color = colors.primaryAction)
                             }
                         }
-                        BatchStatus.COMPLETED -> TextButton(onClick = onOpenVault) {
+                        BatchStatus.COMPLETED -> TextButton(
+                            onClick = onOpenVault,
+                            modifier = Modifier.defaultMinSize(minHeight = GrabemSpacing.touchTargetMin),
+                        ) {
                             Text("View in Vault", color = colors.highlightAmber)
                         }
                         BatchStatus.CANCELLED -> Unit
                     }
-                    TextButton(onClick = onCancel) {
-                        Text("Cancel", color = colors.statusError)
+                    if (batch.status != BatchStatus.COMPLETED && batch.status != BatchStatus.CANCELLED) {
+                        TextButton(
+                            onClick = onCancel,
+                            modifier = Modifier.defaultMinSize(minHeight = GrabemSpacing.touchTargetMin),
+                        ) {
+                            Text("Cancel", color = colors.statusError)
+                        }
                     }
                 }
             }
@@ -382,57 +416,71 @@ private fun BatchQueueCard(
         else -> colors.borderGraphite
     }
 
-    Box(modifier = Modifier.fillMaxWidth()) {
-        GrabEmCard(
-            borderColor = borderColor,
-            onLongClick = { menuExpanded = true },
+    val menuActions = remember(onEdit, onShare, onDelete) {
+        listOf(
+            editCardAction(onEdit),
+            shareCardAction(onShare),
+            deleteCardAction(onDelete),
+        )
+    }
+
+    GrabEmCard(
+        borderColor = borderColor,
+        onLongClick = { menuExpanded = true },
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(GrabemSpacing.md),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(GrabemShapes.small)
+                    .background(colors.surfaceElevatedAlt)
+                    .border(1.dp, colors.borderGraphite, GrabemShapes.small),
+            ) {
+                AsyncImage(
+                    model = batch.thumbnailUrl,
+                    contentDescription = batch.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Box(modifier = Modifier.align(Alignment.BottomStart).padding(4.dp)) {
+                    PlatformBadge(platform = batch.platform, showFullName = false)
+                }
+            }
+
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(GrabemSpacing.md),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(
-                        modifier = Modifier
-                        .size(72.dp)
-                        .clip(GrabemShapes.small)
-                        .background(colors.surfaceElevatedAlt)
-                        .border(1.dp, colors.borderGraphite, GrabemShapes.small),
-                ) {
-                    AsyncImage(
-                        model = batch.thumbnailUrl,
-                        contentDescription = batch.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
+                    Text(
+                        text = batch.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.textPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
-                    Box(modifier = Modifier.align(Alignment.BottomStart).padding(4.dp)) {
-                        PlatformBadge(platform = batch.platform, showFullName = false)
-                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    ImpactStatusPill(
+                        label = statusLabel,
+                        tone = statusTone,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    CardMoreMenuAnchor(
+                        expanded = menuExpanded,
+                        actions = menuActions,
+                        onOpen = { menuExpanded = true },
+                        onDismiss = { menuExpanded = false },
+                        style = CardMoreButtonStyle.Standard,
+                        contentDescription = "More options for ${batch.title}",
+                    )
                 }
-
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = batch.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = colors.textPrimary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        ImpactStatusPill(
-                            label = statusLabel,
-                            tone = statusTone,
-                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        CardMoreButton(expanded = menuExpanded, onClick = { menuExpanded = true })
-                    }
 
                     val telemetryText = buildString {
                         if (batch.totalItems > 1) {
@@ -610,16 +658,6 @@ private fun BatchQueueCard(
                 }
             }
         }
-        CardActionsMenu(
-            expanded = menuExpanded,
-            actions = listOf(
-                editCardAction(onEdit),
-                shareCardAction(onShare),
-                deleteCardAction(onDelete),
-            ),
-            onDismissRequest = { menuExpanded = false },
-        )
-    }
 }
 
 @Composable

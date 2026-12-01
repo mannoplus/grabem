@@ -12,10 +12,14 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -51,7 +55,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
@@ -60,7 +63,6 @@ import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -86,19 +88,25 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.grabem.core.designsystem.component.CardMoreButton
+import com.grabem.core.designsystem.component.CardMoreButtonStyle
 import com.grabem.core.designsystem.component.GrabEmCard
 import com.grabem.core.designsystem.component.ImpactStatusPill
 import com.grabem.core.designsystem.component.StatusTone
+import com.grabem.core.designsystem.theme.GrabemElevation
 import com.grabem.core.designsystem.theme.GrabemShapes
 import com.grabem.core.designsystem.theme.GrabemSpacing
 import com.grabem.core.designsystem.theme.GrabemTheme
+import com.grabem.core.designsystem.theme.LocalReducedMotion
 import com.grabem.core.domain.adblock.AdBlockCategory
 import com.grabem.core.domain.model.MediaType
 import com.grabem.core.domain.model.SniffedMedia
@@ -109,6 +117,7 @@ import com.grabem.feature.browser.adblock.PopUpGuard
 import com.grabem.feature.browser.adblock.PopUpGuardDecision
 import com.grabem.feature.browser.sniffer.SnifferWebViewClient
 import java.net.URI
+import kotlinx.coroutines.delay
 
 private const val DESKTOP_CHROME_USER_AGENT =
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -223,6 +232,7 @@ fun GrabBrowserScreen(
             blockedCount = uiState.sessionStats.total,
             isShieldActive = uiState.adBlockEnabled && !uiState.isCurrentDomainPaused,
             isShieldPaused = uiState.isCurrentDomainPaused,
+            isToolsSheetOpen = uiState.showToolsSheet,
             onAddressChange = viewModel::onAddressInputChange,
             onSubmitUrl = {
                 focusManager.clearFocus()
@@ -436,37 +446,35 @@ fun GrabBrowserScreen(
                 }
             }
 
+            val detectedCount = uiState.sniffedMedia.size
+            val reducedMotion = LocalReducedMotion.current
+            var isDetectedMediaExpanded by remember { mutableStateOf(false) }
+
+            LaunchedEffect(detectedCount, uiState.activeTabId) {
+                if (detectedCount > 0) {
+                    isDetectedMediaExpanded = true
+                    delay(2_000L)
+                    isDetectedMediaExpanded = false
+                } else {
+                    isDetectedMediaExpanded = false
+                }
+            }
+
             androidx.compose.animation.AnimatedVisibility(
-                visible = uiState.sniffedMedia.isNotEmpty(),
-                enter = fadeIn() + scaleIn(initialScale = 0.9f),
-                exit = fadeOut() + scaleOut(targetScale = 0.9f),
+                visible = detectedCount > 0,
+                enter = fadeIn(tween(if (reducedMotion) 0 else 180)) +
+                    scaleIn(initialScale = 0.9f, animationSpec = tween(if (reducedMotion) 0 else 180)),
+                exit = fadeOut(tween(if (reducedMotion) 0 else 150)) +
+                    scaleOut(targetScale = 0.9f, animationSpec = tween(if (reducedMotion) 0 else 150)),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(GrabemSpacing.lg),
+                    .padding(GrabemSpacing.md),
             ) {
-                ExtendedFloatingActionButton(
+                DetectedMediaActionPill(
+                    count = detectedCount,
+                    expanded = isDetectedMediaExpanded,
+                    reducedMotion = reducedMotion,
                     onClick = { viewModel.setShowDetectedMediaSheet(true) },
-                    containerColor = colors.primaryAction,
-                    contentColor = colors.onPrimaryAction,
-                    shape = RoundedCornerShape(24.dp),
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = GrabemSpacing.touchTargetMin)
-                        .semantics {
-                            contentDescription = "Grab Detected Media (${uiState.sniffedMedia.size})"
-                        },
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Download,
-                            contentDescription = null,
-                        )
-                    },
-                    text = {
-                        Text(
-                            text = "Grab Detected Media (${uiState.sniffedMedia.size})",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = colors.onPrimaryAction,
-                        )
-                    },
                 )
             }
         }
@@ -650,6 +658,7 @@ private fun BrowserTopChrome(
     blockedCount: Long,
     isShieldActive: Boolean,
     isShieldPaused: Boolean,
+    isToolsSheetOpen: Boolean,
     onAddressChange: (String) -> Unit,
     onSubmitUrl: () -> Unit,
     onShieldClick: () -> Unit,
@@ -797,16 +806,13 @@ private fun BrowserTopChrome(
                 }
             }
 
-            IconButton(
+            CardMoreButton(
+                expanded = isToolsSheetOpen,
                 onClick = onToolsClick,
-                modifier = Modifier.size(GrabemSpacing.touchTargetMin),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.MoreVert,
-                    contentDescription = "Browser tools",
-                    tint = colors.textPrimary,
-                )
-            }
+                style = CardMoreButtonStyle.Standard,
+                contentDescription = "Browser tools",
+                highContrast = true,
+            )
         }
 
         if (isLoading) {
@@ -1080,6 +1086,93 @@ private fun DetectedMediaRow(
                 Text(
                     text = if (item.isDrmProtected) "Locked" else "Grab",
                     style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetectedMediaActionPill(
+    count: Int,
+    expanded: Boolean,
+    reducedMotion: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = GrabemTheme.colors
+    val motionMs = if (reducedMotion) 0 else 220
+
+    Box(
+        modifier = Modifier
+            .defaultMinSize(minWidth = GrabemSpacing.touchTargetMin, minHeight = GrabemSpacing.touchTargetMin)
+            .semantics { contentDescription = "Grab Detected Media ($count)" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            onClick = onClick,
+            shape = CircleShape,
+            color = colors.primaryAction,
+            contentColor = colors.onPrimaryAction,
+            tonalElevation = 0.dp,
+            shadowElevation = GrabemElevation.card,
+            border = BorderStroke(GrabemSpacing.borderWidth, colors.bgCanvas.copy(alpha = 0.25f)),
+            modifier = Modifier
+                .defaultMinSize(minWidth = GrabemSpacing.touchTargetMin, minHeight = GrabemSpacing.touchTargetMin)
+                .animateContentSize(animationSpec = tween(durationMillis = motionMs)),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = if (expanded) 14.dp else 13.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Download,
+                    contentDescription = null,
+                    tint = colors.onPrimaryAction,
+                    modifier = Modifier.size(if (expanded) 18.dp else 20.dp),
+                )
+                AnimatedVisibility(
+                    visible = expanded,
+                    enter = fadeIn(tween(motionMs)) + expandHorizontally(tween(motionMs)),
+                    exit = fadeOut(tween(if (reducedMotion) 0 else 140)) + shrinkHorizontally(tween(motionMs)),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Grab Detected Media ($count)",
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+                            color = colors.onPrimaryAction,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = !expanded,
+            enter = fadeIn(tween(motionMs)) + scaleIn(initialScale = 0.7f, animationSpec = tween(motionMs)),
+            exit = fadeOut(tween(if (reducedMotion) 0 else 120)) + scaleOut(targetScale = 0.7f, animationSpec = tween(motionMs)),
+            modifier = Modifier.align(Alignment.TopEnd),
+        ) {
+            Box(
+                modifier = Modifier
+                    .defaultMinSize(minWidth = 18.dp, minHeight = 18.dp)
+                    .clip(CircleShape)
+                    .background(colors.bgCanvas)
+                    .border(GrabemSpacing.borderWidth, colors.primaryAction, CircleShape)
+                    .padding(horizontal = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (count > 99) "99+" else "$count",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    color = colors.highlightAmber,
+                    maxLines = 1,
                 )
             }
         }
