@@ -30,8 +30,8 @@ android {
         applicationId = "com.grabem.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.2.0"
+        versionCode = 3
+        versionName = "1.3.0"
 
         buildConfigField("String", "GITHUB_OWNER", "\"mannoplus\"")
         buildConfigField("String", "GITHUB_REPO", "\"grabem\"")
