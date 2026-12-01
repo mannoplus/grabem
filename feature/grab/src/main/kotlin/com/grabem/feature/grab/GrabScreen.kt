@@ -604,6 +604,19 @@ private fun RecentGrabCard(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(GrabemSpacing.touchTargetMin)
+                            .clip(CircleShape)
+                            .background(colors.bgCanvas.copy(alpha = 0.65f)),
+                    ) {
+                        CardMoreButton(
+                            expanded = menuExpanded,
+                            onClick = onMoreClick,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
@@ -621,7 +634,6 @@ private fun RecentGrabCard(
                         ImpactStatusPill(label = label, tone = tone)
                     }
                 }
-                CardMoreButton(expanded = menuExpanded, onClick = onMoreClick)
             }
             Spacer(modifier = Modifier.height(GrabemSpacing.sm))
             ClawProgressBar(

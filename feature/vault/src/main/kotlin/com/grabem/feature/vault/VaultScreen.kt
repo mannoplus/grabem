@@ -224,7 +224,7 @@ fun VaultScreen(
                 color = colors.textPrimary,
             )
             Text(
-                text = "${uiState.entries.size} items",
+                text = "${uiState.entries.size} ${if (uiState.entries.size == 1) "item" else "items"}",
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.textSecondary,
             )
