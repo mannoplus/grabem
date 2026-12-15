@@ -176,6 +176,33 @@ class MediaDownloadWorkerTest {
     }
 
     @Test
+    fun `direct sniffed item downloads the chosen variant with replay headers`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("SNIFFED_VIDEO_BYTES"))
+
+        val batchId = "batch_headers_1"
+        val itemId = "item_headers_1"
+        val targetUrl = server.url("/v/720p/clip_720.mp4").toString()
+        val headers = mapOf(
+            "Referer" to "https://www.threads.net/@artist/post/abc",
+            "Cookie" to "sessionid=xyz",
+        )
+        seedSniffedItem(batchId, itemId, targetUrl, headers)
+
+        val worker = buildWorkerForId(
+            itemId,
+            "Threads Clip",
+            FakeExtractorBridge(resolveResult = Result.failure(UnsupportedOperationException("Must not re-resolve a DIRECT sniffed item"))),
+        )
+        val result = worker.doWork()
+        assertTrue(result is ListenableWorker.Result.Success)
+
+        val recorded = server.takeRequest()
+        assertEquals("/v/720p/clip_720.mp4", recorded.path)
+        assertEquals("https://www.threads.net/@artist/post/abc", recorded.getHeader("Referer"))
+        assertEquals("sessionid=xyz", recorded.getHeader("Cookie"))
+    }
+
+    @Test
     fun `HTTP 429 triggers WorkManager retry cleanly`() = runTest {
         server.enqueue(MockResponse().setResponseCode(429))
 
@@ -237,6 +264,46 @@ class MediaDownloadWorkerTest {
                 mimeType = "video/mp4",
                 status = ItemStatus.QUEUED,
                 localFilename = "test_video.mp4",
+                createdAt = 1001L,
+            ),
+        )
+    }
+
+    private suspend fun seedSniffedItem(
+        batchId: String,
+        itemId: String,
+        targetUrl: String,
+        headers: Map<String, String>,
+    ) {
+        db.downloadBatchDao().upsertBatch(
+            DownloadBatchEntity(
+                batchId = batchId,
+                sourceUrl = "https://www.threads.net/@artist/post/abc",
+                platform = Platform.THREADS,
+                title = "Threads Clip",
+                author = "@artist",
+                thumbnailUrl = null,
+                totalItems = 1,
+                completedItems = 0,
+                status = BatchStatus.QUEUED,
+                createdAt = 1000L,
+                updatedAt = 1000L,
+            ),
+        )
+        db.downloadItemDao().upsertItem(
+            DownloadItemEntity(
+                itemId = itemId,
+                batchId = batchId,
+                itemIndex = 0,
+                mediaType = MediaType.VIDEO,
+                engineUsed = EngineUsed.DIRECT,
+                formatId = "clip_720",
+                qualityLabel = "720p",
+                mimeType = "video/mp4",
+                status = ItemStatus.QUEUED,
+                localFilename = "clip_720.mp4",
+                targetUrl = targetUrl,
+                requestHeaders = headers,
                 createdAt = 1001L,
             ),
         )
@@ -353,6 +420,7 @@ class MediaDownloadWorkerTest {
             formatId: String?,
             outputPartPath: String,
             cookiesPath: String?,
+            httpHeaders: Map<String, String>,
             sleepMinSec: Float,
             sleepMaxSec: Float,
             onProgress: (DownloadProgressEvent) -> Unit,

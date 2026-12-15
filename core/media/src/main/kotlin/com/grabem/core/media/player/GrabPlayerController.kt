@@ -17,6 +17,10 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MergingMediaSource
 import com.grabem.core.common.IoDispatcher
 import com.grabem.core.domain.model.MediaType
+import com.grabem.core.domain.media.ResolutionCandidate
+import com.grabem.core.domain.media.ResolutionOption
+import com.grabem.core.domain.media.ResolutionPickerModel
+import com.grabem.core.domain.media.VideoResolutionCatalog
 import com.grabem.core.domain.orchestrator.BatchDownloadOrchestrator
 import com.grabem.core.domain.orchestrator.BatchEnqueueItemSpec
 import com.grabem.core.domain.orchestrator.EnqueueBatchOutcome
@@ -66,6 +70,15 @@ data class GrabPlayerUiState(
 )
 
 /**
+ * Resolution prompt raised by the floating player before a grab so the person can choose a
+ * quality instead of silently receiving the sniffed default.
+ */
+data class PendingPlayerResolution(
+    val model: ResolutionPickerModel,
+    val request: PlayerStreamRequest,
+)
+
+/**
  * Singleton Media3 ExoPlayer controller backing both the in-app [FloatingVideoWindowOverlay]
  * and system [PipPlayerActivity], with custom per-stream HTTP header injection (`User-Agent`,
  * `Referer`, `Cookie`), automatic [VideoDimensionAnalyzer] geometry updates, and live download HUD binding.
@@ -85,7 +98,11 @@ class GrabPlayerController @Inject constructor(
     private val _baseState = MutableStateFlow(BasePlayerState())
     private val _activeDownloadItemId = MutableStateFlow<String?>(null)
     private val _transientDownloadError = MutableStateFlow<String?>(null)
+    private val _resolutionPrompt = MutableStateFlow<PendingPlayerResolution?>(null)
     private val enqueueInFlight = AtomicBoolean(false)
+
+    /** Resolution picker state for the floating player HUD; `null` when no picker is open. */
+    val resolutionPrompt: StateFlow<PendingPlayerResolution?> = _resolutionPrompt.asStateFlow()
 
     private var exoPlayer: ExoPlayer? = null
     private var progressTickerJob: Job? = null
@@ -274,9 +291,77 @@ class GrabPlayerController @Inject constructor(
         _baseState.update { it.copy(isPipActive = active) }
     }
 
+    /**
+     * Opens the pre-download resolution picker for the active stream. Confirming queues the grab
+     * with the chosen quality and the same replay headers used for playback.
+     */
     fun triggerDownloadFromPlayer() {
         val currentState = uiState.value
         val request = currentState.activeRequest ?: return
+        if (currentState.downloadState is PlayerDownloadHudState.Downloading ||
+            currentState.downloadState is PlayerDownloadHudState.Saved
+        ) {
+            return
+        }
+        _transientDownloadError.value = null
+        scope.launch {
+            val prefs = preferencesRepository.preferences.first()
+            val options = buildResolutionOptions(request, prefs.defaultVideoResolution)
+            _resolutionPrompt.value = PendingPlayerResolution(
+                model = ResolutionPickerModel(
+                    title = request.title.ifBlank { request.filename.orEmpty() },
+                    options = options,
+                    selectedIndex = VideoResolutionCatalog.defaultSelectedIndex(options),
+                ),
+                request = request,
+            )
+        }
+    }
+
+    fun selectResolution(index: Int) {
+        _resolutionPrompt.update { current ->
+            current?.copy(model = VideoResolutionCatalog.select(current.model, index))
+        }
+    }
+
+    fun dismissResolutionPrompt() {
+        _resolutionPrompt.value = null
+    }
+
+    fun confirmResolutionDownload() {
+        val prompt = _resolutionPrompt.value ?: return
+        val option = prompt.model.selectedOption ?: return
+        _resolutionPrompt.value = null
+        enqueueActiveDownload(prompt.request, option)
+    }
+
+    /**
+     * Immediate grab used by PiP notification actions, where a bottom sheet cannot be shown.
+     * Applies the saved default quality without prompting.
+     */
+    fun triggerImmediateDownloadFromPlayer() {
+        val request = uiState.value.activeRequest ?: return
+        scope.launch {
+            val prefs = preferencesRepository.preferences.first()
+            val options = buildResolutionOptions(request, prefs.defaultVideoResolution)
+            val option = options.getOrNull(VideoResolutionCatalog.defaultSelectedIndex(options))
+            enqueueActiveDownload(request, option)
+        }
+    }
+
+    private fun buildResolutionOptions(
+        request: PlayerStreamRequest,
+        defaultLabel: String,
+    ): List<ResolutionOption> {
+        val inferred = ResolutionCandidate.fromUrl(
+            request.streamUrl,
+            "${request.qualityLabel} ${request.filename.orEmpty()}",
+        )
+        return VideoResolutionCatalog.buildOptions(setOfNotNull(inferred.height), defaultLabel)
+    }
+
+    private fun enqueueActiveDownload(request: PlayerStreamRequest, option: ResolutionOption?) {
+        val currentState = uiState.value
         if (currentState.downloadState is PlayerDownloadHudState.Downloading ||
             currentState.downloadState is PlayerDownloadHudState.Saved
         ) {
@@ -289,6 +374,10 @@ class GrabPlayerController @Inject constructor(
         _transientDownloadError.value = null
         scope.launch(ioDispatcher) {
             try {
+                val inferredHeight = ResolutionCandidate.fromUrl(
+                    request.streamUrl,
+                    "${request.qualityLabel} ${request.filename.orEmpty()}",
+                ).height
                 val ext = inferFileExtension(request.mimeType, request.streamUrl)
                 val safeFilename = request.filename?.takeIf { it.isNotBlank() }
                     ?: "${sanitizeTitle(request.title)}.$ext"
@@ -304,10 +393,11 @@ class GrabPlayerController @Inject constructor(
                             mediaType = MediaType.VIDEO,
                             engineUsed = request.engineUsed,
                             formatId = request.formatId,
-                            qualityLabel = request.qualityLabel,
+                            qualityLabel = VideoResolutionCatalog.qualityLabelFor(option, inferredHeight),
                             mimeType = request.mimeType.ifBlank { "video/mp4" },
                             filename = safeFilename,
                             targetUrl = request.streamUrl,
+                            headers = request.headers,
                         ),
                     ),
                 )
@@ -338,6 +428,7 @@ class GrabPlayerController @Inject constructor(
             dimensionAnalyzer.reset()
             _activeDownloadItemId.value = null
             _transientDownloadError.value = null
+            _resolutionPrompt.value = null
             _baseState.value = BasePlayerState()
         }
     }

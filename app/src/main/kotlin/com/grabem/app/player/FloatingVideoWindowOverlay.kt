@@ -84,6 +84,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.grabem.app.R
+import com.grabem.core.designsystem.component.GrabResolutionBottomSheet
 import com.grabem.core.designsystem.theme.GrabemTheme
 import com.grabem.core.domain.player.PlayerDownloadHudState
 import com.grabem.core.domain.player.VideoOrientation
@@ -132,6 +133,16 @@ fun FloatingVideoWindowOverlay(
             onRequestSystemPip = onRequestSystemPip,
             onOpenVault = onOpenVault,
             modifier = modifier,
+        )
+    }
+
+    val resolutionPrompt by controller.resolutionPrompt.collectAsStateWithLifecycle()
+    resolutionPrompt?.let { prompt ->
+        GrabResolutionBottomSheet(
+            model = prompt.model,
+            onSelect = controller::selectResolution,
+            onConfirm = controller::confirmResolutionDownload,
+            onDismiss = controller::dismissResolutionPrompt,
         )
     }
 }

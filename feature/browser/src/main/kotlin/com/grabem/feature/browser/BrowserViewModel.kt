@@ -16,6 +16,10 @@ import com.grabem.core.domain.model.MediaType
 import com.grabem.core.domain.model.Platform
 import com.grabem.core.domain.model.PlatformSession
 import com.grabem.core.domain.model.SniffedMedia
+import com.grabem.core.domain.media.ResolutionCandidate
+import com.grabem.core.domain.media.ResolutionOption
+import com.grabem.core.domain.media.ResolutionPickerModel
+import com.grabem.core.domain.media.VideoResolutionCatalog
 import com.grabem.core.domain.orchestrator.BatchDownloadOrchestrator
 import com.grabem.core.domain.orchestrator.BatchEnqueueItemSpec
 import com.grabem.core.domain.orchestrator.EnqueueBatchOutcome
@@ -27,6 +31,7 @@ import com.grabem.core.domain.player.PlayerDownloadHudState
 import com.grabem.core.domain.player.PlayerStreamRequest
 import com.grabem.core.domain.player.ShareToPiPBehavior
 import com.grabem.core.domain.player.SharedMediaPayload
+import com.grabem.core.domain.player.withoutVideoPosters
 import com.grabem.core.domain.repository.CookieVaultRepository
 import com.grabem.core.domain.repository.DownloadRepository
 import com.grabem.core.domain.repository.UserPreferencesRepository
@@ -60,6 +65,23 @@ data class BrowserTabState(
 data class BlockedPopUpPrompt(
     val reason: String,
     val targetUrl: String?,
+)
+
+/** What a resolution prompt will queue once the person confirms a quality. */
+sealed interface PendingGrabTarget {
+    val items: List<SniffedMedia>
+
+    data class Single(val media: SniffedMedia) : PendingGrabTarget {
+        override val items: List<SniffedMedia> get() = listOf(media)
+    }
+
+    data class Batch(override val items: List<SniffedMedia>) : PendingGrabTarget
+}
+
+/** Resolution picker shown before sniffed media is queued. */
+data class ResolutionPromptState(
+    val model: ResolutionPickerModel,
+    val target: PendingGrabTarget,
 )
 
 data class BrowserUiState(
@@ -98,7 +120,12 @@ data class BrowserUiState(
     val dockedBatchId: String? = null,
     val dockedDownloadState: PlayerDownloadHudState = PlayerDownloadHudState.Idle,
     val fallbackBannerReason: PipFallbackReason? = null,
+    val selectedSniffedMediaIds: Set<String> = emptySet(),
+    val resolutionPrompt: ResolutionPromptState? = null,
 ) {
+    val selectedSniffedMedia: List<SniffedMedia>
+        get() = sniffedMedia.filter { it.id in selectedSniffedMediaIds }
+
     val activePlatformSession: PlatformSession?
         get() = detectedPlatform?.let { sessions[it] }
 
@@ -334,13 +361,14 @@ class BrowserViewModel @Inject constructor(
             return
         }
         viewModelScope.launch {
+            val slides = payload.slides.withoutVideoPosters()
             val request = EnqueueBatchRequest(
                 sourceUrl = payload.sourceUrl,
                 platform = payload.platform,
                 title = payload.batchTitle.ifBlank { "${payload.platform.displayName} Media" },
                 author = payload.author,
                 bypassCookieWarning = true,
-                items = payload.slides.mapIndexed { idx, slide ->
+                items = slides.mapIndexed { idx, slide ->
                     BatchEnqueueItemSpec(
                         itemIndex = idx,
                         mediaType = slide.mediaType,
@@ -355,6 +383,7 @@ class BrowserViewModel @Inject constructor(
                         filename = slide.filename
                             ?: "grabem_${System.currentTimeMillis()}_$idx.${if (slide.mediaType == MediaType.VIDEO) "mp4" else "jpg"}",
                         targetUrl = slide.mediaUrl,
+                        headers = slide.httpHeaders,
                     )
                 },
             )
@@ -823,40 +852,165 @@ class BrowserViewModel @Inject constructor(
         sniffer.clear()
     }
 
+    fun toggleSniffedMediaSelection(id: String) {
+        _state.update { current ->
+            val next = if (id in current.selectedSniffedMediaIds) {
+                current.selectedSniffedMediaIds - id
+            } else {
+                current.selectedSniffedMediaIds + id
+            }
+            current.copy(selectedSniffedMediaIds = next)
+        }
+    }
+
+    fun selectAllSniffedMedia() {
+        _state.update { current ->
+            current.copy(
+                selectedSniffedMediaIds = current.sniffedMedia
+                    .filterNot { it.isDrmProtected }
+                    .map { it.id }
+                    .toSet(),
+            )
+        }
+    }
+
+    fun clearSniffedMediaSelection() {
+        _state.update { it.copy(selectedSniffedMediaIds = emptySet()) }
+    }
+
+    /** Opens the resolution picker for a single detected item (images queue immediately). */
+    fun requestGrabSniffedMedia(media: SniffedMedia, onEnqueued: () -> Unit = {}) {
+        openResolutionPrompt(PendingGrabTarget.Single(media), onEnqueued)
+    }
+
+    /** Opens the resolution picker for the checked items, falling back to every item when none are checked. */
+    fun requestGrabSelectedSniffedMedia(onEnqueued: () -> Unit = {}) {
+        val current = _state.value
+        val selected = current.selectedSniffedMedia.ifEmpty { current.sniffedMedia }
+        if (selected.isEmpty()) return
+        openResolutionPrompt(PendingGrabTarget.Batch(selected), onEnqueued)
+    }
+
+    fun requestGrabAllSniffedMedia(onEnqueued: () -> Unit = {}) {
+        val all = _state.value.sniffedMedia
+        if (all.isEmpty()) return
+        openResolutionPrompt(PendingGrabTarget.Batch(all), onEnqueued)
+    }
+
+    fun selectResolutionOption(index: Int) {
+        _state.update { current ->
+            val prompt = current.resolutionPrompt ?: return@update current
+            current.copy(
+                resolutionPrompt = prompt.copy(model = VideoResolutionCatalog.select(prompt.model, index)),
+            )
+        }
+    }
+
+    fun dismissResolutionPrompt() {
+        _state.update { it.copy(resolutionPrompt = null) }
+    }
+
+    fun confirmResolutionGrab(onEnqueued: () -> Unit = {}) {
+        val prompt = _state.value.resolutionPrompt ?: return
+        val option = prompt.model.selectedOption ?: return
+        _state.update { it.copy(resolutionPrompt = null) }
+        enqueueSniffedMedia(prompt.target.items, option, onEnqueued)
+    }
+
+    /** Immediate grab used by auto-grab flows: no picker, `Best Available` semantics. */
     fun grabSniffedMedia(media: SniffedMedia, onEnqueued: () -> Unit = {}) {
+        enqueueSniffedMedia(listOf(media), option = null, onEnqueued = onEnqueued)
+    }
+
+    private fun openResolutionPrompt(target: PendingGrabTarget, onEnqueued: () -> Unit = {}) {
+        val grabbable = target.items.filterNot { it.isDrmProtected }
+        if (grabbable.isEmpty()) {
+            _state.update {
+                it.copy(statusBanner = "Detected media is DRM-protected and cannot be grabbed")
+            }
+            return
+        }
+        val videos = grabbable.filter { it.mediaType == MediaType.VIDEO }
+        if (videos.isEmpty()) {
+            // Images have no quality choice: queue straight away instead of showing a dead picker.
+            enqueueSniffedMedia(grabbable, option = null, onEnqueued = onEnqueued)
+            return
+        }
         viewModelScope.launch {
-            val canonicalPage = media.pageUrl.ifBlank { _state.value.activeUrl }
+            val prefs = preferencesRepository.preferences.first()
+            val heights = videos
+                .flatMap(::variantCandidates)
+                .mapNotNull { VideoResolutionCatalog.inferHeight(it.url, it.filenameHint) }
+                .toSet()
+            val options = VideoResolutionCatalog.buildOptions(heights, prefs.defaultVideoResolution)
+            val model = ResolutionPickerModel(
+                title = buildPromptTitle(grabbable, videos.size),
+                options = options,
+                selectedIndex = VideoResolutionCatalog.defaultSelectedIndex(options),
+            )
+            _state.update {
+                it.copy(resolutionPrompt = ResolutionPromptState(model, PendingGrabTarget.Batch(grabbable)))
+            }
+        }
+    }
+
+    private fun buildPromptTitle(items: List<SniffedMedia>, videoCount: Int): String = when {
+        items.size == 1 -> items.first().filenameHint
+        else -> "$videoCount video(s) · ${items.size} item(s) selected"
+    }
+
+    private fun enqueueSniffedMedia(
+        items: List<SniffedMedia>,
+        option: ResolutionOption?,
+        onEnqueued: () -> Unit = {},
+    ) {
+        val grabbable = collapseVariantDuplicates(items.filterNot { it.isDrmProtected })
+        if (grabbable.isEmpty()) return
+        viewModelScope.launch {
+            val canonicalPage = grabbable.first().pageUrl.ifBlank { _state.value.activeUrl }
             val platform = PlatformDetector.detectFromUrl(canonicalPage)
+            val specs = grabbable.mapIndexed { index, media ->
+                buildSniffedSpec(index, media, option)
+            }
             val request = EnqueueBatchRequest(
                 sourceUrl = canonicalPage,
                 platform = platform,
-                title = _state.value.pageTitle.ifBlank { media.filenameHint },
+                title = _state.value.pageTitle.ifBlank { grabbable.first().filenameHint },
                 bypassCookieWarning = true,
-                items = listOf(
-                    BatchEnqueueItemSpec(
-                        itemIndex = 0,
-                        mediaType = media.mediaType,
-                        engineUsed = if (media.isHlsManifest) EngineUsed.WEBVIEW else EngineUsed.DIRECT,
-                        formatId = media.id,
-                        qualityLabel = if (media.isHlsManifest) "HLS Stream" else "Detected Media",
-                        mimeType = media.mimeType,
-                        filename = media.filenameHint,
-                        targetUrl = media.url,
-                    ),
-                ),
+                items = specs,
             )
             orchestrator.enqueueBatch(request).fold(
                 onSuccess = { outcome ->
                     if (outcome is EnqueueBatchOutcome.Enqueued) {
                         val firstItemId = outcome.itemIds.firstOrNull()
+                        val primarySpec = specs.firstOrNull { it.mediaType == MediaType.VIDEO }
                         val autoPlay = preferencesRepository.preferences.first().autoPlayGrabbedVideoInWindow
-                        if (media.mediaType == MediaType.VIDEO && !media.isDrmProtected && autoPlay) {
-                            launchSniffedVideoInFloatingPlayer(media, existingItemId = firstItemId)
+                        if (primarySpec != null && autoPlay) {
+                            val sourceMedia = grabbable.first { it.mediaType == MediaType.VIDEO }
+                            launchSniffedVideoInFloatingPlayer(
+                                media = sourceMedia.copy(
+                                    url = primarySpec.targetUrl ?: sourceMedia.url,
+                                    mimeType = primarySpec.mimeType,
+                                    filenameHint = primarySpec.filename,
+                                    headers = primarySpec.headers,
+                                    isHlsManifest = primarySpec.engineUsed == EngineUsed.WEBVIEW,
+                                ),
+                                existingItemId = firstItemId,
+                                qualityLabel = primarySpec.qualityLabel,
+                            )
                         } else if (firstItemId != null) {
                             floatingPlayerLauncher.bindDownloadItem(firstItemId)
                         }
-                        _state.update {
-                            it.copy(statusBanner = "Queued ${media.filenameHint} for background grab")
+                        val grabbedIds = items.map { it.id }.toSet()
+                        _state.update { current ->
+                            current.copy(
+                                statusBanner = if (grabbable.size == 1) {
+                                    "Queued ${grabbable.first().filenameHint} for background grab"
+                                } else {
+                                    "Queued ${grabbable.size} detected items for background grab"
+                                },
+                                selectedSniffedMediaIds = current.selectedSniffedMediaIds - grabbedIds,
+                            )
                         }
                         onEnqueued()
                     }
@@ -870,9 +1024,89 @@ class BrowserViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Resolves a sniffed item to the concrete URL matching the chosen quality.
+     *
+     * Detected variants of the same asset are grouped by [VideoResolutionCatalog.contentKey], so
+     * picking `720p` downloads the 720p CDN asset rather than only relabelling the 1080p file.
+     */
+    private fun buildSniffedSpec(
+        index: Int,
+        media: SniffedMedia,
+        option: ResolutionOption?,
+    ): BatchEnqueueItemSpec {
+        val isVideo = media.mediaType == MediaType.VIDEO
+        val variants = if (isVideo) variantCandidates(media) else emptyList()
+        val candidate = if (isVideo) {
+            VideoResolutionCatalog.selectCandidate(
+                variants.map {
+                    ResolutionCandidate(
+                        url = it.url,
+                        height = VideoResolutionCatalog.inferHeight(it.url, it.filenameHint),
+                    )
+                },
+                option,
+            )
+        } else {
+            null
+        }
+        val chosen = candidate?.let { picked -> variants.firstOrNull { it.url == picked.url } } ?: media
+        val height = candidate?.height
+            ?: VideoResolutionCatalog.inferHeight(chosen.url, chosen.filenameHint)
+
+        return BatchEnqueueItemSpec(
+            itemIndex = index,
+            mediaType = chosen.mediaType,
+            engineUsed = if (chosen.isHlsManifest) EngineUsed.WEBVIEW else EngineUsed.DIRECT,
+            formatId = chosen.id,
+            qualityLabel = if (isVideo) {
+                VideoResolutionCatalog.qualityLabelFor(option, height)
+            } else {
+                height?.let { "${it}p" } ?: "Photo"
+            },
+            mimeType = if (isVideo) {
+                chosen.mimeType.takeIf { it.startsWith("video/", ignoreCase = true) } ?: "video/mp4"
+            } else {
+                chosen.mimeType.ifBlank { "image/jpeg" }
+            },
+            filename = chosen.filenameHint.ifBlank { media.filenameHint },
+            targetUrl = chosen.url,
+            headers = chosen.headers,
+        )
+    }
+
+    /** Detected variants of the same asset on the same page (sniffer can expose several heights). */
+    private fun variantCandidates(media: SniffedMedia): List<SniffedMedia> {
+        val key = VideoResolutionCatalog.contentKey(media.url)
+        val page = media.pageUrl
+        val variants = _state.value.sniffedMedia.filter { other ->
+            other.mediaType == MediaType.VIDEO &&
+                other.pageUrl == page &&
+                VideoResolutionCatalog.contentKey(other.url) == key
+        }
+        return (variants + media).distinctBy { it.id }
+    }
+
+    /**
+     * Collapses sibling quality variants of the same asset into a single queue entry.
+     *
+     * The sniffer can surface `clip_1080.mp4` and `clip_720.mp4` as separate rows; selecting both
+     * and picking a quality would otherwise enqueue the same file twice (and write duplicates to
+     * the Gallery).
+     */
+    private fun collapseVariantDuplicates(items: List<SniffedMedia>): List<SniffedMedia> =
+        items.distinctBy { item ->
+            if (item.mediaType == MediaType.VIDEO) {
+                "${item.pageUrl}|${VideoResolutionCatalog.contentKey(item.url)}"
+            } else {
+                "${item.pageUrl}|${item.url}"
+            }
+        }
+
     private fun launchSniffedVideoInFloatingPlayer(
         media: SniffedMedia,
         existingItemId: String?,
+        qualityLabel: String? = null,
     ) {
         val canonicalPage = media.pageUrl.ifBlank { _state.value.activeUrl }
         val platform = PlatformDetector.detectFromUrl(canonicalPage)
@@ -881,7 +1115,7 @@ class BrowserViewModel @Inject constructor(
                 streamUrl = media.url,
                 title = _state.value.pageTitle.ifBlank { media.filenameHint },
                 platform = platform,
-                qualityLabel = if (media.isHlsManifest) "HLS" else "HD MP4",
+                qualityLabel = qualityLabel ?: if (media.isHlsManifest) "HLS" else "HD MP4",
                 mimeType = media.mimeType,
                 canonicalSourceUrl = canonicalPage,
                 engineUsed = if (media.isHlsManifest) EngineUsed.WEBVIEW else EngineUsed.DIRECT,

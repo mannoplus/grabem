@@ -21,6 +21,7 @@ data class BatchEnqueueItemSpec(
     val mimeType: String = "video/mp4",
     val filename: String,
     val targetUrl: String? = null,
+    val headers: Map<String, String> = emptyMap(),
     val estimatedBytes: Long = 0L,
 )
 

@@ -115,6 +115,11 @@ data class DownloadMediaRequest(
     @SerialName("format_id") val formatId: String? = null,
     @SerialName("output_part_path") val outputPartPath: String,
     @SerialName("cookies_path") val cookiesPath: String? = null,
+    /**
+     * Browser replay headers captured by the WebView sniffer. yt-dlp needs them for
+     * Referer/Cookie-gated HLS manifests and signed CDN segment URLs.
+     */
+    @SerialName("http_headers") val httpHeaders: Map<String, String> = emptyMap(),
     @SerialName("sleep_min_sec") val sleepMinSec: Float = 1.0f,
     @SerialName("sleep_max_sec") val sleepMaxSec: Float = 3.0f,
     @SerialName("ota_dir") val otaDir: String? = null,

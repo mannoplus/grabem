@@ -61,7 +61,7 @@ class MediaExtractorGatewayTest {
 
             override suspend fun resolveDirectUrls(canonicalUrl: String, engineUsed: String, itemIndex: Int, formatId: String?, cookiesPath: String?) =
                 error("Unused")
-            override suspend fun downloadMedia(jobId: String, canonicalUrl: String, formatId: String?, outputPartPath: String, cookiesPath: String?, sleepMinSec: Float, sleepMaxSec: Float, onProgress: (DownloadProgressEvent) -> Unit) =
+            override suspend fun downloadMedia(jobId: String, canonicalUrl: String, formatId: String?, outputPartPath: String, cookiesPath: String?, httpHeaders: Map<String, String>, sleepMinSec: Float, sleepMaxSec: Float, onProgress: (DownloadProgressEvent) -> Unit) =
                 error("Unused")
             override fun cancelJob(jobId: String) = Unit
             override suspend fun getRuntimeVersions() = Result.success(emptyMap<String, String>())
@@ -106,7 +106,7 @@ class MediaExtractorGatewayTest {
 
             override suspend fun resolveDirectUrls(canonicalUrl: String, engineUsed: String, itemIndex: Int, formatId: String?, cookiesPath: String?) =
                 error("Unused")
-            override suspend fun downloadMedia(jobId: String, canonicalUrl: String, formatId: String?, outputPartPath: String, cookiesPath: String?, sleepMinSec: Float, sleepMaxSec: Float, onProgress: (DownloadProgressEvent) -> Unit) =
+            override suspend fun downloadMedia(jobId: String, canonicalUrl: String, formatId: String?, outputPartPath: String, cookiesPath: String?, httpHeaders: Map<String, String>, sleepMinSec: Float, sleepMaxSec: Float, onProgress: (DownloadProgressEvent) -> Unit) =
                 error("Unused")
             override fun cancelJob(jobId: String) = Unit
             override suspend fun getRuntimeVersions() = Result.success(emptyMap<String, String>())

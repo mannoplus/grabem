@@ -3,6 +3,7 @@ package com.grabem.feature.browser
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Message
 import android.view.ViewGroup
@@ -21,6 +22,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,6 +36,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -51,9 +54,9 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.BookmarkAdded
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
@@ -69,6 +72,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -78,12 +82,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
@@ -97,9 +104,15 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
+import coil3.network.NetworkHeaders
+import coil3.network.httpHeaders
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.grabem.core.designsystem.component.CardMoreButton
 import com.grabem.core.designsystem.component.CardMoreButtonStyle
 import com.grabem.core.designsystem.component.GrabEmCard
+import com.grabem.core.designsystem.component.GrabResolutionBottomSheet
 import com.grabem.core.designsystem.component.ImpactStatusPill
 import com.grabem.core.designsystem.component.StatusTone
 import com.grabem.core.designsystem.theme.GrabemElevation
@@ -117,7 +130,9 @@ import com.grabem.feature.browser.adblock.PopUpGuard
 import com.grabem.feature.browser.adblock.PopUpGuardDecision
 import com.grabem.feature.browser.sniffer.SnifferWebViewClient
 import java.net.URI
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 private const val DESKTOP_CHROME_USER_AGENT =
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -129,7 +144,6 @@ fun BrowserScreen(
     onInitialUrlConsumed: () -> Unit = {},
     pendingHandoff: BrowserHandoffPayload? = null,
     onHandoffConsumed: () -> Unit = {},
-    onGrabSniffedMedia: (SniffedMedia) -> Unit = {},
     onEnqueuedToQueue: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     viewModel: BrowserViewModel = hiltViewModel(),
@@ -140,7 +154,6 @@ fun BrowserScreen(
         onInitialUrlConsumed = onInitialUrlConsumed,
         pendingHandoff = pendingHandoff,
         onHandoffConsumed = onHandoffConsumed,
-        onGrabSniffedMedia = onGrabSniffedMedia,
         onEnqueuedToQueue = onEnqueuedToQueue,
         onOpenSettings = onOpenSettings,
         viewModel = viewModel,
@@ -156,7 +169,6 @@ fun GrabBrowserScreen(
     onInitialUrlConsumed: () -> Unit = {},
     pendingHandoff: BrowserHandoffPayload? = null,
     onHandoffConsumed: () -> Unit = {},
-    onGrabSniffedMedia: (SniffedMedia) -> Unit = {},
     onEnqueuedToQueue: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     viewModel: BrowserViewModel = hiltViewModel(),
@@ -450,6 +462,12 @@ fun GrabBrowserScreen(
             val reducedMotion = LocalReducedMotion.current
             var isDetectedMediaExpanded by remember { mutableStateOf(false) }
 
+            LaunchedEffect(uiState.showDetectedMediaSheet) {
+                if (uiState.showDetectedMediaSheet && uiState.sniffedMedia.isNotEmpty()) {
+                    viewModel.selectAllSniffedMedia()
+                }
+            }
+
             LaunchedEffect(detectedCount, uiState.activeTabId) {
                 if (detectedCount > 0) {
                     isDetectedMediaExpanded = true
@@ -508,17 +526,38 @@ fun GrabBrowserScreen(
         ) {
             DetectedMediaBottomSheetContent(
                 items = uiState.sniffedMedia,
+                selectedIds = uiState.selectedSniffedMediaIds,
+                onToggleSelect = viewModel::toggleSniffedMediaSelection,
+                onSelectAll = viewModel::selectAllSniffedMedia,
+                onClearSelection = viewModel::clearSniffedMediaSelection,
                 onGrabItem = { item ->
                     viewModel.setShowDetectedMediaSheet(false)
-                    onGrabSniffedMedia(item)
-                    viewModel.grabSniffedMedia(item, onEnqueued = onEnqueuedToQueue)
+                    viewModel.requestGrabSniffedMedia(item, onEnqueued = onEnqueuedToQueue)
+                },
+                onGrabSelected = {
+                    viewModel.setShowDetectedMediaSheet(false)
+                    viewModel.requestGrabSelectedSniffedMedia(onEnqueued = onEnqueuedToQueue)
+                },
+                onGrabAll = {
+                    viewModel.setShowDetectedMediaSheet(false)
+                    viewModel.requestGrabAllSniffedMedia(onEnqueued = onEnqueuedToQueue)
                 },
                 onClearAll = {
                     viewModel.clearSniffedMedia()
+                    viewModel.clearSniffedMediaSelection()
                     viewModel.setShowDetectedMediaSheet(false)
                 },
             )
         }
+    }
+
+    uiState.resolutionPrompt?.let { prompt ->
+        GrabResolutionBottomSheet(
+            model = prompt.model,
+            onSelect = viewModel::selectResolutionOption,
+            onConfirm = { viewModel.confirmResolutionGrab(onEnqueued = onEnqueuedToQueue) },
+            onDismiss = viewModel::dismissResolutionPrompt,
+        )
     }
 
     if (uiState.showShieldSheet) {
@@ -952,15 +991,26 @@ private fun BrowserStatusBanner(
 @Composable
 private fun DetectedMediaBottomSheetContent(
     items: List<SniffedMedia>,
+    selectedIds: Set<String>,
+    onToggleSelect: (String) -> Unit,
+    onSelectAll: () -> Unit,
+    onClearSelection: () -> Unit,
     onGrabItem: (SniffedMedia) -> Unit,
+    onGrabSelected: () -> Unit,
+    onGrabAll: () -> Unit,
     onClearAll: () -> Unit,
 ) {
     val colors = GrabemTheme.colors
+    val selectedCount = items.count { it.id in selectedIds && !it.isDrmProtected }
+    val grabbableCount = items.count { !it.isDrmProtected }
+    val allSelected = grabbableCount > 0 && selectedCount == grabbableCount
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(max = 640.dp)
             .padding(horizontal = GrabemSpacing.lg)
-            .padding(bottom = GrabemSpacing.xl),
+            .padding(bottom = GrabemSpacing.md),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -974,7 +1024,7 @@ private fun DetectedMediaBottomSheetContent(
                     color = colors.textPrimary,
                 )
                 Text(
-                    text = "${items.size} capture candidate(s) ready with browser session headers",
+                    text = "${items.size} capture candidate(s) · previews use your browser session",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textSecondary,
                 )
@@ -990,16 +1040,91 @@ private fun DetectedMediaBottomSheetContent(
             )
         }
 
-        Spacer(modifier = Modifier.height(GrabemSpacing.sm))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "$selectedCount of $grabbableCount grabbable selected",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textTertiary,
+            )
+            Text(
+                text = if (allSelected) "Clear selection" else "Select all",
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.primaryAction,
+                modifier = Modifier
+                    .clickable {
+                        if (allSelected) onClearSelection() else onSelectAll()
+                    }
+                    .defaultMinSize(minHeight = GrabemSpacing.touchTargetMin)
+                    .padding(horizontal = GrabemSpacing.sm, vertical = GrabemSpacing.sm),
+            )
+        }
 
         LazyColumn(
+            modifier = Modifier.weight(1f, fill = false),
             verticalArrangement = Arrangement.spacedBy(GrabemSpacing.sm),
-            contentPadding = PaddingValues(bottom = GrabemSpacing.lg),
+            contentPadding = PaddingValues(vertical = GrabemSpacing.sm),
         ) {
             items(items, key = { it.id }) { item ->
                 DetectedMediaRow(
                     item = item,
+                    selected = !item.isDrmProtected && item.id in selectedIds,
+                    onToggleSelect = { onToggleSelect(item.id) },
                     onGrabClick = { onGrabItem(item) },
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = GrabemSpacing.sm),
+            horizontalArrangement = Arrangement.spacedBy(GrabemSpacing.sm),
+        ) {
+            OutlinedButton(
+                onClick = onGrabAll,
+                enabled = grabbableCount > 0,
+                shape = GrabemShapes.small,
+                border = BorderStroke(GrabemSpacing.borderWidth, colors.borderGraphite),
+                contentPadding = PaddingValues(horizontal = GrabemSpacing.md),
+                modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = GrabemSpacing.touchTargetMin),
+            ) {
+                Text(
+                    text = "Grab All",
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                )
+            }
+            Button(
+                onClick = onGrabSelected,
+                enabled = selectedCount > 0,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.primaryAction,
+                    contentColor = colors.onPrimaryAction,
+                    disabledContainerColor = colors.surfaceElevatedAlt,
+                    disabledContentColor = colors.inactiveSecondary,
+                ),
+                shape = GrabemShapes.small,
+                contentPadding = PaddingValues(horizontal = GrabemSpacing.md),
+                modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = GrabemSpacing.touchTargetMin),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Download,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Grab Selected ($selectedCount)",
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
                 )
             }
         }
@@ -1009,36 +1134,39 @@ private fun DetectedMediaBottomSheetContent(
 @Composable
 private fun DetectedMediaRow(
     item: SniffedMedia,
+    selected: Boolean,
+    onToggleSelect: () -> Unit,
     onGrabClick: () -> Unit,
 ) {
     val colors = GrabemTheme.colors
     val host = remember(item.url) {
         runCatching { URI(item.url).host }.getOrNull().orEmpty()
     }
-    val typeIcon = when (item.mediaType) {
-        MediaType.VIDEO -> Icons.Rounded.VideoFile
-        MediaType.AUDIO -> Icons.Rounded.AudioFile
-        MediaType.IMAGE -> Icons.Rounded.Image
-    }
 
     GrabEmCard(
         modifier = Modifier.fillMaxWidth(),
+        onClick = if (item.isDrmProtected) null else onToggleSelect,
+        containerColor = if (selected) colors.primaryAction.copy(alpha = 0.10f) else colors.surfaceElevated,
+        borderColor = if (selected) colors.primaryAction else colors.borderGraphite,
+        borderWidth = if (selected) GrabemSpacing.activeBorderWidth else GrabemSpacing.borderWidth,
+        contentPadding = PaddingValues(GrabemSpacing.sm),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(GrabemSpacing.md),
+            horizontalArrangement = Arrangement.spacedBy(GrabemSpacing.sm),
         ) {
-            Icon(
-                imageVector = typeIcon,
-                contentDescription = null,
-                tint = if (item.isDrmProtected) colors.statusWarning else colors.primaryAction,
-                modifier = Modifier.size(24.dp),
+            SelectionCheckbox(
+                checked = selected,
+                enabled = !item.isDrmProtected,
+                onToggle = onToggleSelect,
             )
+
+            DetectedMediaThumbnail(item = item)
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Text(
                     text = item.filenameHint,
@@ -1081,16 +1209,153 @@ private fun DetectedMediaRow(
                     disabledContentColor = colors.inactiveSecondary,
                 ),
                 shape = GrabemShapes.small,
-                modifier = Modifier.defaultMinSize(minHeight = GrabemSpacing.touchTargetMin),
+                contentPadding = PaddingValues(horizontal = GrabemSpacing.sm),
+                modifier = Modifier.defaultMinSize(
+                    minWidth = GrabemSpacing.touchTargetMin,
+                    minHeight = GrabemSpacing.touchTargetMin,
+                ),
             ) {
                 Text(
                     text = if (item.isDrmProtected) "Locked" else "Grab",
                     style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
                 )
             }
         }
     }
 }
+
+@Composable
+private fun SelectionCheckbox(
+    checked: Boolean,
+    enabled: Boolean,
+    onToggle: () -> Unit,
+) {
+    val colors = GrabemTheme.colors
+    Box(
+        modifier = Modifier
+            .size(GrabemSpacing.touchTargetMin)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, onClick = onToggle)
+            .semantics {
+                contentDescription = when {
+                    !enabled -> "Item cannot be selected"
+                    checked -> "Deselect item"
+                    else -> "Select item"
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(if (checked) colors.primaryAction else colors.surfaceElevatedAlt)
+                .border(
+                    width = GrabemSpacing.borderWidth,
+                    color = when {
+                        !enabled -> colors.borderGraphite.copy(alpha = 0.5f)
+                        checked -> colors.primaryAction
+                        else -> colors.borderFocus
+                    },
+                    shape = RoundedCornerShape(6.dp),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (checked) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = colors.onPrimaryAction,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetectedMediaThumbnail(item: SniffedMedia) {
+    val colors = GrabemTheme.colors
+    val context = LocalContext.current
+    Box(
+        modifier = Modifier
+            .size(56.dp)
+            .clip(GrabemShapes.small)
+            .background(colors.surfaceElevatedAlt)
+            .border(GrabemSpacing.borderWidth, colors.borderGraphite, GrabemShapes.small),
+        contentAlignment = Alignment.Center,
+    ) {
+        when (item.mediaType) {
+            MediaType.IMAGE -> AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(item.url)
+                    .crossfade(true)
+                    .apply {
+                        if (item.headers.isNotEmpty()) {
+                            httpHeaders(
+                                NetworkHeaders.Builder().apply {
+                                    item.headers.forEach { (name, value) -> set(name, value) }
+                                }.build(),
+                            )
+                        }
+                    }
+                    .build(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            MediaType.VIDEO -> VideoFrameThumbnail(item = item)
+            MediaType.AUDIO -> Icon(
+                imageVector = Icons.Rounded.AudioFile,
+                contentDescription = null,
+                tint = colors.primaryAction,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun VideoFrameThumbnail(item: SniffedMedia) {
+    val colors = GrabemTheme.colors
+    val frame by produceState<Bitmap?>(initialValue = null, item.url, item.headers) {
+        value = withContext(Dispatchers.IO) { extractVideoFrame(item.url, item.headers) }
+    }
+    val bitmap = frame
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap.asImageBitmap(),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+    } else {
+        Icon(
+            imageVector = Icons.Rounded.VideoFile,
+            contentDescription = null,
+            tint = colors.primaryAction,
+            modifier = Modifier.size(22.dp),
+        )
+    }
+}
+
+/**
+ * Video previews need the same replay headers as downloads, otherwise authenticated CDNs answer
+ * 401 and the row would fall back to a generic icon.
+ */
+private fun extractVideoFrame(url: String, headers: Map<String, String>): Bitmap? {
+    val retriever = MediaMetadataRetriever()
+    return try {
+        retriever.setDataSource(url, headers)
+        retriever.getFrameAtTime(500_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+    } catch (_: Exception) {
+        null
+    } finally {
+        runCatching { retriever.release() }
+    }
+}
+
 
 @Composable
 private fun DetectedMediaActionPill(

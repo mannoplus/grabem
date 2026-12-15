@@ -286,9 +286,10 @@ class GrabEmDatabaseTest {
 
         val helper = factory.create(config)
         val sqliteDb = helper.writableDatabase
-        // Run sequential v1 -> v2 -> v3 migrations
+        // Run sequential v1 -> v2 -> v3 -> v4 migrations
         GrabEmDatabase.MIGRATION_1_2.migrate(sqliteDb)
         GrabEmDatabase.MIGRATION_2_3.migrate(sqliteDb)
+        GrabEmDatabase.MIGRATION_3_4.migrate(sqliteDb)
 
         // Verify v1 rows survived intact with new v2 columns
         sqliteDb.query("SELECT item_id, item_index, target_url FROM download_items WHERE item_id = 'i1'").use { cursor ->
@@ -296,6 +297,12 @@ class GrabEmDatabaseTest {
             assertEquals("i1", cursor.getString(0))
             assertEquals(0, cursor.getInt(1))
             assertTrue(cursor.isNull(2))
+        }
+
+        // v4 adds persisted replay headers; legacy rows default to an empty header map
+        sqliteDb.query("SELECT request_headers FROM download_items WHERE item_id = 'i1'").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("{}", cursor.getString(0))
         }
 
         // Verify new v3 adblock tables exist and accept writes

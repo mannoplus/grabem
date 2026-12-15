@@ -21,6 +21,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.resume
@@ -90,17 +91,37 @@ class MediaStoreRepositoryImpl @Inject constructor(
         input: InputStream,
         request: MediaSaveRequest,
     ): MediaSaveResult {
-        val safeName = sanitizeFilename(request.filename)
+        val normalizedRequest = request.copy(mimeType = normalizedMimeFor(request))
+        val safeName = ensureFilenameExtension(
+            sanitizeFilename(request.filename),
+            normalizedRequest.mimeType,
+        )
         val treeUriStr = request.customTreeUri?.takeIf { it.isNotBlank() }
         if (treeUriStr != null) {
-            return writeToSafTree(input, safeName, request.mimeType, Uri.parse(treeUriStr))
+            return writeToSafTree(input, safeName, normalizedRequest.mimeType, Uri.parse(treeUriStr))
         }
 
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            writeToMediaStoreQPlus(input, safeName, request)
+            writeToMediaStoreQPlus(input, safeName, normalizedRequest)
         } else {
-            writeToLegacyPublicDirectory(input, safeName, request)
+            writeToLegacyPublicDirectory(input, safeName, normalizedRequest)
         }
+    }
+
+    /**
+     * Never let a mislabelled upstream MIME type drop a video into the Images collection:
+     * the [MediaType] decides the collection, and the MIME is normalised to match it.
+     */
+    private fun normalizedMimeFor(request: MediaSaveRequest): String = when (request.mediaType) {
+        MediaType.VIDEO -> request.mimeType
+            .takeIf { it.startsWith("video/", ignoreCase = true) }
+            ?: "video/mp4"
+        MediaType.IMAGE -> request.mimeType
+            .takeIf { it.startsWith("image/", ignoreCase = true) }
+            ?: "image/jpeg"
+        MediaType.AUDIO -> request.mimeType
+            .takeIf { it.startsWith("audio/", ignoreCase = true) }
+            ?: "audio/mp4"
     }
 
     private fun writeToMediaStoreQPlus(
@@ -108,21 +129,27 @@ class MediaStoreRepositoryImpl @Inject constructor(
         safeName: String,
         request: MediaSaveRequest,
     ): MediaSaveResult {
+        val normalizedMime = request.mimeType
+        val displayName = safeName
+
         val (collectionUri, relativePath) = when (request.mediaType) {
-            MediaType.VIDEO -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "Movies/GrabEm"
-            MediaType.IMAGE -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI to "Pictures/GrabEm"
-            MediaType.AUDIO -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI to "Music/GrabEm"
+            MediaType.VIDEO -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI to
+                "${Environment.DIRECTORY_MOVIES}/GrabEm"
+            MediaType.IMAGE -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI to
+                "${Environment.DIRECTORY_PICTURES}/GrabEm"
+            MediaType.AUDIO -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI to
+                "${Environment.DIRECTORY_MUSIC}/GrabEm"
         }
 
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, safeName)
-            put(MediaStore.MediaColumns.MIME_TYPE, request.mimeType)
+            put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+            put(MediaStore.MediaColumns.MIME_TYPE, normalizedMime)
             put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
 
         val itemUri = resolver.insert(collectionUri, values)
-            ?: error("MediaStore insert returned null for $safeName")
+            ?: error("MediaStore insert returned null for $displayName")
 
         return try {
             val bytesWritten = resolver.openOutputStream(itemUri)?.use { out ->
@@ -215,5 +242,37 @@ class MediaStoreRepositoryImpl @Inject constructor(
     private fun sanitizeFilename(raw: String): String {
         val cleaned = raw.replace(Regex("""[^a-zA-Z0-9._-]"""), "_").trim('_')
         return cleaned.ifBlank { "grabem_${System.currentTimeMillis()}" }.take(120)
+    }
+
+    /**
+     * Keeps `DISPLAY_NAME` aligned with the published MIME so Gallery/Google Photos buckets the
+     * file correctly (a `.jpg` name on a `video/mp4` stream yields a broken photo entry).
+     */
+    private fun ensureFilenameExtension(filename: String, mimeType: String): String {
+        val expected = when (mimeType.lowercase(Locale.US)) {
+            "video/mp4" -> "mp4"
+            "video/webm" -> "webm"
+            "video/quicktime" -> "mov"
+            "image/jpeg", "image/jpg" -> "jpg"
+            "image/png" -> "png"
+            "image/webp" -> "webp"
+            "audio/mpeg" -> "mp3"
+            "audio/mp4", "audio/aac" -> "m4a"
+            else -> return filename
+        }
+        val currentExt = filename.substringAfterLast('.', "").lowercase(Locale.US)
+        val isVideoFamily = expected in VIDEO_EXTENSIONS
+        val matches = if (isVideoFamily) {
+            currentExt in VIDEO_EXTENSIONS
+        } else {
+            currentExt == expected || (expected == "jpg" && currentExt == "jpeg")
+        }
+        if (matches) return filename
+        val stem = filename.substringBeforeLast('.', filename)
+        return "$stem.$expected"
+    }
+
+    private companion object {
+        val VIDEO_EXTENSIONS = setOf("mp4", "webm", "mov", "m4v")
     }
 }

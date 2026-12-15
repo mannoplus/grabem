@@ -97,6 +97,7 @@ import coil3.network.httpHeaders
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.grabem.app.share.BrowserHandoffContract
+import com.grabem.core.designsystem.component.GrabResolutionBottomSheet
 import com.grabem.core.designsystem.theme.GrabemShapes
 import com.grabem.core.designsystem.theme.GrabemSpacing
 import com.grabem.core.designsystem.theme.GrabemTheme
@@ -112,6 +113,7 @@ import com.grabem.core.domain.player.PipFallbackReason
 import com.grabem.core.domain.player.PlayerDownloadHudState
 import com.grabem.core.domain.player.PlayerStreamRequest
 import com.grabem.core.domain.player.SharedMediaPayload
+import com.grabem.core.domain.player.withoutVideoPosters
 import com.grabem.core.domain.repository.DownloadRepository
 import com.grabem.core.media.player.GrabPlayerController
 import com.grabem.core.media.player.GrabPlayerUiState
@@ -211,6 +213,7 @@ class PipPlayerActivity : ComponentActivity() {
         setContent {
             val playerUi by playerController.uiState.collectAsStateWithLifecycle()
             val stage by stageState.collectAsStateWithLifecycle()
+            val resolutionPrompt by playerController.resolutionPrompt.collectAsStateWithLifecycle()
             val effectiveDownloadState = resolveDownloadHudState(stage, playerUi)
 
             LaunchedEffect(
@@ -256,6 +259,17 @@ class PipPlayerActivity : ComponentActivity() {
                     onReenterPip = { tryEnterPip(isAutoShareEntry = false) },
                     onClose = { finish() },
                 )
+
+                if (!stage.isInPipMode) {
+                    resolutionPrompt?.let { prompt ->
+                        GrabResolutionBottomSheet(
+                            model = prompt.model,
+                            onSelect = playerController::selectResolution,
+                            onConfirm = playerController::confirmResolutionDownload,
+                            onDismiss = playerController::dismissResolutionPrompt,
+                        )
+                    }
+                }
             }
         }
     }
@@ -430,10 +444,16 @@ class PipPlayerActivity : ComponentActivity() {
         val stage = stageState.value
         val payload = stage.payload
         if (payload == null) {
-            playerController.triggerDownloadFromPlayer()
+            // A sheet cannot be rendered inside a compact PiP window, so notification grabs use
+            // the saved default quality while expanded grabs still offer the picker.
+            if (isInPictureInPictureMode) {
+                playerController.triggerImmediateDownloadFromPlayer()
+            } else {
+                playerController.triggerDownloadFromPlayer()
+            }
             return
         }
-        enqueueSlides(payload, payload.slides)
+        enqueueSlides(payload, payload.slides.withoutVideoPosters())
     }
 
     private fun enqueueSlides(payload: SharedMediaPayload, slides: List<MediaSlideItem>) {
@@ -467,6 +487,7 @@ class PipPlayerActivity : ComponentActivity() {
                             },
                             filename = slide.filename ?: "grabem_${System.currentTimeMillis()}_$idx.${if (slide.mediaType == MediaType.VIDEO) "mp4" else "jpg"}",
                             targetUrl = slide.mediaUrl,
+                            headers = slide.httpHeaders,
                         )
                     },
                 )

@@ -204,6 +204,41 @@ class BatchDownloadOrchestratorTest {
         collectJob.cancel()
     }
 
+    @Test
+    fun `sniffed replay headers and chosen variant survive enqueue`() = runTest {
+        val headers = mapOf(
+            "User-Agent" to "GrabEm/1.0",
+            "Referer" to "https://www.threads.net/@artist/post/abc",
+            "Cookie" to "sessionid=xyz",
+        )
+        val outcome = orchestrator.enqueueBatch(
+            EnqueueBatchRequest(
+                sourceUrl = "https://www.threads.net/@artist/post/abc",
+                platform = Platform.THREADS,
+                title = "Threads Clip",
+                items = listOf(
+                    BatchEnqueueItemSpec(
+                        itemIndex = 0,
+                        mediaType = MediaType.VIDEO,
+                        engineUsed = EngineUsed.DIRECT,
+                        formatId = "clip_720",
+                        qualityLabel = "720p",
+                        mimeType = "video/mp4",
+                        filename = "clip_720.mp4",
+                        targetUrl = "https://cdn.example.com/v/720p/clip_720.mp4",
+                        headers = headers,
+                    ),
+                ),
+            ),
+        ).getOrThrow() as EnqueueBatchOutcome.Enqueued
+
+        val entity = db.downloadItemDao().getItemById(outcome.itemIds.single())
+        assertNotNull(entity)
+        assertEquals(headers, entity!!.requestHeaders)
+        assertEquals("https://cdn.example.com/v/720p/clip_720.mp4", entity.targetUrl)
+        assertEquals("720p", entity.qualityLabel)
+    }
+
     private class FakePrefsRepo : UserPreferencesRepository {
         override val preferences: Flow<UserPreferences> = MutableStateFlow(UserPreferences())
         override suspend fun setDefaultVideoResolution(resolution: String) = Unit

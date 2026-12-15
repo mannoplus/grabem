@@ -210,7 +210,7 @@ class OtaUpdateManagerTest {
             error("Unused")
         override suspend fun resolveDirectUrls(canonicalUrl: String, engineUsed: String, itemIndex: Int, formatId: String?, cookiesPath: String?): Result<ResolveDirectResponse> =
             error("Unused")
-        override suspend fun downloadMedia(jobId: String, canonicalUrl: String, formatId: String?, outputPartPath: String, cookiesPath: String?, sleepMinSec: Float, sleepMaxSec: Float, onProgress: (DownloadProgressEvent) -> Unit): Result<String> =
+        override suspend fun downloadMedia(jobId: String, canonicalUrl: String, formatId: String?, outputPartPath: String, cookiesPath: String?, httpHeaders: Map<String, String>, sleepMinSec: Float, sleepMaxSec: Float, onProgress: (DownloadProgressEvent) -> Unit): Result<String> =
             error("Unused")
         override fun cancelJob(jobId: String) = Unit
 

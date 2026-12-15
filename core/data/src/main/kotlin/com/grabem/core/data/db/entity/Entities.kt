@@ -82,6 +82,8 @@ data class DownloadItemEntity(
     val mimeType: String,
     @ColumnInfo(name = "target_url")
     val targetUrl: String? = null,
+    @ColumnInfo(name = "request_headers", defaultValue = "'{}'")
+    val requestHeaders: Map<String, String> = emptyMap(),
     @ColumnInfo(name = "file_size_bytes")
     val fileSizeBytes: Long = 0L,
     @ColumnInfo(name = "downloaded_bytes")

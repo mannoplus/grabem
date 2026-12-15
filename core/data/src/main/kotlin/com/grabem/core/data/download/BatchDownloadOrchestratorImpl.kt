@@ -139,6 +139,7 @@ class BatchDownloadOrchestratorImpl @Inject constructor(
                         qualityLabel = spec.qualityLabel,
                         mimeType = spec.mimeType,
                         targetUrl = spec.targetUrl,
+                        requestHeaders = spec.headers,
                         fileSizeBytes = spec.estimatedBytes,
                         downloadedBytes = 0L,
                         progressPercent = 0f,

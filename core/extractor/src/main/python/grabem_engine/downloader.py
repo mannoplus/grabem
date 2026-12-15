@@ -98,6 +98,11 @@ def download_media(
         format_id: str | None = req.get("format_id")
         output_part_path: str = req["output_part_path"]
         cookies_path: str | None = req.get("cookies_path")
+        http_headers: dict[str, str] = {
+            str(k): str(v)
+            for k, v in (req.get("http_headers") or {}).items()
+            if str(k).strip() and str(v).strip()
+        }
         sleep_min = float(req.get("sleep_min_sec", 1.0))
         sleep_max = float(req.get("sleep_max_sec", 3.0))
         platform = detect_platform(canonical_url)
@@ -143,6 +148,9 @@ def download_media(
             opts["format"] = format_id
         if cookies_path:
             opts["cookiefile"] = cookies_path
+        if http_headers:
+            # Sniffed browser replay headers keep Referer/Cookie-gated HLS manifests playable.
+            opts["http_headers"] = http_headers
 
         with yt_dlp.YoutubeDL(opts) as ydl:
             ydl.download([canonical_url])

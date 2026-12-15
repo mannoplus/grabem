@@ -452,6 +452,7 @@ class MediaDownloadExecutor @Inject constructor(
                             role = "SINGLE",
                             url = directTarget,
                             mimeType = item.mimeType,
+                            headers = item.requestHeaders,
                         ),
                     ),
                     requiresMuxing = false,
@@ -486,14 +487,18 @@ class MediaDownloadExecutor @Inject constructor(
 
         // WebView-sniffed item fallback when probe metadata wasn't directly resolvable via Python
         if (!directTarget.isNullOrBlank()) {
+            val isHls = directTarget.contains(".m3u8", ignoreCase = true)
             return Result.success(
                 ResolveDirectResponse(
                     ok = true,
                     streams = listOf(
                         ResolvedStreamDto(
-                            role = if (directTarget.contains(".m3u8")) "HLS_PLAYLIST" else "SINGLE",
+                            // HLS playlists still need the Python remux pipeline, but browser
+                            // replay headers keep authenticated MP4 CDNs working.
+                            role = if (isHls) "HLS_PLAYLIST" else "SINGLE",
                             url = directTarget,
                             mimeType = item.mimeType,
+                            headers = item.requestHeaders,
                         ),
                     ),
                     requiresMuxing = false,
@@ -546,10 +551,12 @@ class MediaDownloadExecutor @Inject constructor(
             return cookieVaultRepository.withDecryptedCookieFile(batch.platform) { cookiesPath ->
                 extractorBridge.downloadMedia(
                     jobId = item.itemId,
-                    canonicalUrl = batch.sourceUrl,
-                    formatId = item.formatId,
+                    // Download the sniffed manifest itself, not the surrounding page URL.
+                    canonicalUrl = firstStream.url,
+                    formatId = item.formatId.takeIf { item.engineUsed != EngineUsed.WEBVIEW },
                     outputPartPath = partPath,
                     cookiesPath = cookiesPath,
+                    httpHeaders = firstStream.headers,
                     sleepMinSec = prefs.sleepIntervalMinSec,
                     sleepMaxSec = prefs.sleepIntervalMaxSec,
                     onProgress = { ev ->

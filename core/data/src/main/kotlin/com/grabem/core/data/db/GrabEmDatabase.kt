@@ -29,7 +29,7 @@ import com.grabem.core.data.db.entity.VaultEntryEntity
         AdBlockWhitelistEntity::class,
         AdBlockStatsEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 @TypeConverters(GrabEmTypeConverters::class)
@@ -77,6 +77,14 @@ abstract class GrabEmDatabase : RoomDatabase() {
                         PRIMARY KEY(`date_key`)
                     )
                     """.trimIndent(),
+                )
+            }
+        }
+
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE download_items ADD COLUMN request_headers TEXT NOT NULL DEFAULT '{}'",
                 )
             }
         }

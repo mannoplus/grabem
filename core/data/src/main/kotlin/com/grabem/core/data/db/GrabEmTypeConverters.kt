@@ -7,6 +7,8 @@ import com.grabem.core.domain.model.EngineUsed
 import com.grabem.core.domain.model.ItemStatus
 import com.grabem.core.domain.model.MediaType
 import com.grabem.core.domain.model.Platform
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 class GrabEmTypeConverters {
     @TypeConverter fun fromPlatform(value: Platform): String = value.name
@@ -26,4 +28,26 @@ class GrabEmTypeConverters {
 
     @TypeConverter fun fromCookieStatus(value: CookieStatus): String = value.name
     @TypeConverter fun toCookieStatus(raw: String): CookieStatus = CookieStatus.valueOf(raw)
+
+    /**
+     * Captured browser replay headers (`User-Agent`, `Referer`, `Origin`, `Cookie`) are persisted
+     * as compact JSON so WebView-authenticated CDN downloads survive WorkManager restarts.
+     */
+    @TypeConverter
+    fun fromHttpHeaders(value: Map<String, String>): String =
+        if (value.isEmpty()) "{}" else headerJson.encodeToString(value)
+
+    @TypeConverter
+    fun toHttpHeaders(raw: String): Map<String, String> {
+        if (raw.isBlank() || raw == "{}") return emptyMap()
+        return runCatching { headerJson.decodeFromString<Map<String, String>>(raw) }
+            .getOrDefault(emptyMap())
+    }
+
+    private companion object {
+        val headerJson = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
+    }
 }

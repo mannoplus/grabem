@@ -3,6 +3,7 @@ package com.grabem.core.domain.player
 import com.grabem.core.domain.model.EngineUsed
 import com.grabem.core.domain.model.MediaType
 import com.grabem.core.domain.model.Platform
+import java.util.Locale
 import kotlinx.serialization.Serializable
 
 /**
@@ -87,6 +88,31 @@ data class SharedMediaPayload(
 
     fun slideAt(index: Int): MediaSlideItem? =
         if (slides.isEmpty()) null else slides[index.coerceIn(0, slides.lastIndex)]
+}
+
+private val POSTER_FILENAME_HINTS = listOf("cover", "thumb", "poster", "preview", "_p.")
+
+/**
+ * Drops cover/poster images that extractors attach alongside a video for the same post
+ * (gallery-dl and OpenGraph probes can emit the video cover JPG as a separate IMAGE item).
+ *
+ * Without this filter a single video grab writes the poster into `Pictures/GrabEm` as a stray
+ * gallery entry next to the real video. Filtering only happens when the slide set still contains
+ * a video, so image-only carousels are never touched.
+ */
+fun List<MediaSlideItem>.withoutVideoPosters(): List<MediaSlideItem> {
+    if (none { it.mediaType == MediaType.VIDEO }) return this
+    val videoThumbnails = filter { it.mediaType == MediaType.VIDEO }
+        .mapNotNull { it.thumbnailUrl?.substringBefore('?')?.takeIf(String::isNotBlank) }
+        .toSet()
+    val filtered = filterNot { slide ->
+        if (slide.mediaType != MediaType.IMAGE) return@filterNot false
+        val normalizedUrl = slide.mediaUrl.substringBefore('?')
+        if (normalizedUrl in videoThumbnails) return@filterNot true
+        val hint = (slide.filename ?: slide.mediaUrl).lowercase(Locale.US)
+        POSTER_FILENAME_HINTS.any { hint.contains(it) }
+    }
+    return if (filtered.any { it.mediaType == MediaType.VIDEO }) filtered else this
 }
 
 /**

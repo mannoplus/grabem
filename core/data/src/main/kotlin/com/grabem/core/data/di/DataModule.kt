@@ -68,6 +68,7 @@ object DataModule {
         .addMigrations(
             GrabEmDatabase.MIGRATION_1_2,
             GrabEmDatabase.MIGRATION_2_3,
+            GrabEmDatabase.MIGRATION_3_4,
         )
         .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
         .build()

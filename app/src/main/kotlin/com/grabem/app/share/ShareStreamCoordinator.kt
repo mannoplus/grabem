@@ -10,6 +10,7 @@ import com.grabem.core.domain.player.MediaSlideItem
 import com.grabem.core.domain.player.PipFallbackReason
 import com.grabem.core.domain.player.ShareToPiPBehavior
 import com.grabem.core.domain.player.SharedMediaPayload
+import com.grabem.core.domain.player.withoutVideoPosters
 import com.grabem.core.media.player.PipSupportStatus
 import java.util.Locale
 
@@ -107,13 +108,16 @@ object ShareStreamCoordinator {
 
         if (slides.isEmpty()) return null
 
+        val cleanedSlides = slides.withoutVideoPosters()
+        if (cleanedSlides.isEmpty()) return null
+
         return SharedMediaPayload(
             batchTitle = probe.title.ifBlank { "${probe.platform.displayName} Media" },
             author = probe.author,
             platform = probe.platform,
             sourceUrl = probe.canonicalUrl,
-            isCarousel = probe.isCarousel || slides.size > 1,
-            slides = slides,
+            isCarousel = probe.isCarousel || cleanedSlides.size > 1,
+            slides = cleanedSlides,
         )
     }
 
